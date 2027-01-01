@@ -1,5 +1,5 @@
-// Package registry reads public catalog metadata. Only fixed, HTTPS provider
-// endpoints are reachable. Pulling remains a separate Podman operation.
+// Package registry handles public catalog queries and private registry logins.
+// Catalog requests use fixed HTTPS endpoints and never receive login data.
 package registry
 
 import (

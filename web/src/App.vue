@@ -42,10 +42,13 @@ import ShareFolders from "./ShareFolders.vue";
 import PullConnection from "./PullConnection.vue";
 import ProxyButton from "./ProxyButton.vue";
 import Registry from "./Registry.vue";
+import RegistryAccounts from "./RegistryAccounts.vue";
+
 import ImageTransfer from "./ImageTransfer.vue";
 import Grants from "./Grants.vue";
 const Projects = defineAsyncComponent(() => import("./Projects.vue"));
-const proxyOpen = ref(false);
+const proxyOpen = ref(false),
+  authOpen = ref(false);
 const editing = ref(false),
   owner = ref("");
 const store = useEngine();
@@ -79,9 +82,10 @@ function localImages() {
   query.value = "";
   store.refresh();
 }
-function fromRegistry(image: string) {
+function fromRegistry(image: string, connection?: string) {
   open("pull");
   f.value.Image = image;
+  if (connection !== undefined) f.value.Proxy = connection;
 }
 watch(browsing, (active) => {
   if (!active) catalogProxy.value = "";
@@ -212,6 +216,7 @@ onMounted(() => {
       !pending.value &&
       !editing.value &&
       !proxyOpen.value &&
+      !authOpen.value &&
       !browsing.value &&
       !modal.value
     ) {
@@ -432,7 +437,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.3 · 预览版</small>
+        ><small>v0.6.4 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -467,7 +472,14 @@ async function submit() {
           :disabled="store.loading"
         >
           <RefreshCw :class="{ spin: store.loading }" /></button
-        ><ProxyButton
+        ><RegistryAccounts
+          v-if="page === 'Images' && store.data?.RegistryAuth"
+          :proxy="catalogProxy"
+          allow-pull
+          @visible="authOpen = $event"
+          @pull="fromRegistry"
+        />
+        <ProxyButton
           v-if="page === 'Images' && !browsing && store.data?.ProxyProfiles"
           @visible="proxyOpen = $event"
         /><button v-if="store.data && add" class="primary" @click="open(add)">
@@ -584,6 +596,14 @@ async function submit() {
         <small v-if="page === 'Images' && !store.data?.RegistrySearch"
           >镜像仓库搜索需要将本机管理服务更新到 0.6.3
           或更高版本。仍可按完整地址拉取。</small
+        >
+        <small
+          v-if="
+            page === 'Images' &&
+            store.data?.RegistrySearch &&
+            !store.data.RegistryAuth
+          "
+          >私有仓库登录需要将本机管理服务更新到 0.6.4 或更高版本。</small
         >
         <div class="tools">
           <h2>
@@ -913,6 +933,11 @@ async function submit() {
                 v-model.trim="f.Image"
                 placeholder="docker.io/library/nginx:alpine"
             /></label>
+            <RegistryAccounts
+              v-if="store.data?.RegistryAuth"
+              :image="f.Image"
+              :proxy="f.Proxy"
+              @connection="f.Proxy = $event" />
             <PullConnection v-model="f.Proxy"
           /></template>
           <template v-else-if="mode"

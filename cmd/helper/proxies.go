@@ -65,9 +65,9 @@ func pull(ctx context.Context, run func(context.Context, engine.Request) (any, e
 		if e == nil {
 			return v, nil
 		}
-		if a.Address == "" || errors.Is(e, engine.ErrInvalid) {
+		if a.Address == "" || errors.Is(e, engine.ErrInvalid) || errors.Is(e, engine.ErrAuthFile) {
 			return nil, e
 		}
 	}
-	return nil, errors.New("经代理拉取失败，未回退直连。请检查镜像地址、代理认证或超时")
+	return nil, errors.New("经代理拉取失败，未回退直连。请检查仓库登录、镜像地址、代理认证或超时")
 }

@@ -85,6 +85,8 @@ func (t *pullTracker) start(l *lane, policy proxy.Policy, image, choice string, 
 				job.Canceled = true
 			case errors.Is(ctx.Err(), context.DeadlineExceeded):
 				job.Error = "拉取超时，请检查网络后重试"
+			case errors.Is(e, engine.ErrRegistryAuth), errors.Is(e, engine.ErrAuthFile):
+				job.Error = e.Error()
 			case strings.Contains(e.Error(), "manifest unknown"):
 				job.Error = "没有找到此标签或摘要"
 			case strings.Contains(e.Error(), "no image found in manifest list"):
