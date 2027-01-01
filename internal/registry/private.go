@@ -81,6 +81,10 @@ func (s *Accounts) Browse(ctx context.Context, p proxy.Policy, choice string, q 
 	if login == nil {
 		return nil, errors.New("此仓库尚未登录，请先登录仓库")
 	}
+	ca, e := s.caFor(q.Host)
+	if e != nil {
+		return nil, e
+	}
 	attempts, e := p.Route(choice, q.Host+"/catalog", "")
 	if e != nil {
 		return nil, e
@@ -89,7 +93,7 @@ func (s *Accounts) Browse(ctx context.Context, p proxy.Policy, choice string, q 
 		if ctx.Err() != nil {
 			break
 		}
-		client, err := registryClient(a.Address)
+		client, err := ca.client(a.Address)
 		if err != nil {
 			return nil, err
 		}

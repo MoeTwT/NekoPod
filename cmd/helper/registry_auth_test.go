@@ -73,3 +73,39 @@ func TestRegistryAPI(t *testing.T) {
 	}
 	send(q, 422)
 }
+
+func TestRegistryCARequests(t *testing.T) {
+	t.Chdir(t.TempDir())
+	marker := token()
+	send := func(q projectRequest, want int) {
+		t.Helper()
+		b, e := json.Marshal(q)
+		if e != nil {
+			t.Fatal(e)
+		}
+		w := httptest.NewRecorder()
+		api(w, httptest.NewRequest("POST", "/", strings.NewReader(string(b))))
+		if w.Code != want || strings.Contains(w.Body.String(), marker) {
+			t.Fatal(q.Action, w.Code)
+		}
+	}
+	q := projectRequest{Request: engine.Request{Action: "registry-ca-list"}}
+	send(q, 200)
+	q.CertificatePEM = marker
+	send(q, 400)
+	q.Registry = "registry.example"
+	q.Action = "registry-ca-preview"
+	send(q, 422)
+	q.Login = &registry.Login{Username: token(), Password: marker}
+	send(q, 400)
+	q.Login = nil
+	for _, action := range []string{"registry-ca-save", "registry-ca-remove"} {
+		q.Action = action
+		native.write.Lock()
+		_, e := route(t.Context(), q)
+		native.write.Unlock()
+		if e == nil || !strings.Contains(e.Error(), "执行") {
+			t.Fatal("write not serialized")
+		}
+	}
+}

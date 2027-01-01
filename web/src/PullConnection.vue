@@ -70,7 +70,7 @@ function change(e: Event) {
     </div>
     <template v-if="custom">
       <label
-        >{{ label ? "本次登录代理" : "本次拉取代理"
+        >{{ label ? "本次连接代理" : "本次拉取代理"
         }}<input
           type="password"
           :required="!!store.data?.ProxyProfiles"

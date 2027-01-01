@@ -34,6 +34,7 @@ type Snapshot = Record<Page, Row[]> & {
   RegistrySearch?: boolean;
   RegistryAuth?: boolean;
   PrivateCatalog?: boolean;
+  RegistryCA?: boolean;
   ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
   PodCreation: boolean;

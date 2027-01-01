@@ -20,12 +20,12 @@ import (
 )
 
 type projectRequest struct {
-	Cursor, Tag          string
-	Login                *registry.Login
-	Registry             string
-	Page                 int
-	Spec                 *engine.Request
-	KeepOld, KeepCommand bool
+	Cursor, Tag, CertificatePEM string
+	Login                       *registry.Login
+	Registry                    string
+	Page                        int
+	Spec                        *engine.Request
+	KeepOld, KeepCommand        bool
 	engine.Request
 	Change                 *proxy.Change
 	Files                  compose.Files
@@ -123,6 +123,8 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	if !strings.HasPrefix(q.Action, "project-") {
 		switch q.Action {
+		case "registry-ca-list", "registry-ca-preview", "registry-ca-test":
+			return registryCA(ctx, q)
 		case "registry-accounts":
 			return accounts.List()
 		case "image-pull":
@@ -160,6 +162,9 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 				return nil, errors.New("当前引擎有任务正在执行")
 			}
 			defer l.write.Unlock()
+		}
+		if q.Action == "registry-ca-save" || q.Action == "registry-ca-remove" {
+			return registryCA(ctx, q)
 		}
 		if q.Action == "registry-login" || q.Action == "registry-logout" {
 			return registryChange(ctx, q)

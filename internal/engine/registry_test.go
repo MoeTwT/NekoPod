@@ -51,18 +51,18 @@ if test "$1" = login; then cat /proc/self/fd/3; else exit 1; fi
 	if e := os.WriteFile("nekopod", []byte(script), 0700); e != nil {
 		t.Fatal(e)
 	}
-	if out, e := RunRegistry(t.Context(), nil, []string{"login", "--tls-verify=true", host}, host, user, secret); e != nil || out != "" {
+	if out, e := RunRegistry(t.Context(), nil, []string{"login", "--tls-verify=true", host}, host, user, secret, "test-ca"); e != nil || out != "" {
 		t.Fatal("login output")
 	}
 	raw, e := os.ReadFile("args")
-	if e != nil || strings.Contains(string(raw), user) || strings.Contains(string(raw), secret) {
+	if e != nil || !strings.Contains(string(raw), "--cert-dir=test-ca\n--tls-verify=true") || strings.Contains(string(raw), user) || strings.Contains(string(raw), secret) {
 		t.Fatal("argv or env exposure")
 	}
 	args := []string{"pull", "docker://" + host + "/team/app"}
-	if _, e := RunRegistry(t.Context(), nil, args, "other.example", user, secret); !errors.Is(e, ErrInvalid) {
+	if _, e := RunRegistry(t.Context(), nil, args, "other.example", user, secret, ""); !errors.Is(e, ErrInvalid) {
 		t.Fatal("host mismatch")
 	}
-	if out, e := RunRegistry(t.Context(), nil, args, host, user, secret); e == nil || out != "" || strings.Contains(e.Error(), "auth") {
+	if out, e := RunRegistry(t.Context(), nil, args, host, user, secret, ""); e == nil || out != "" || strings.Contains(e.Error(), "auth") {
 		t.Fatal("unfiltered output")
 	}
 }
