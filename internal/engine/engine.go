@@ -23,6 +23,8 @@ const Socket = "/run/nekopod/control.sock"
 const MaxBody = 32768
 
 type Request struct {
+	Mode                                                      string
+	CPUMilli, PidsLimit                                       int
 	Action, Target, Image, Network, Proxy, Volume, Mount, Pod string
 	HostPort, Port, Memory, CPUShares                         int
 	Command, Env                                              []string
@@ -159,6 +161,17 @@ func (q Request) Args() ([]string, error) {
 			a, err = q.networkArgs(a)
 			if err != nil {
 				return nil, err
+			}
+		}
+		if q.PidsLimit != 0 || q.CPUMilli != 0 {
+			if q.Mode != "enhanced" || q.CPUMilli < 0 || q.CPUMilli > 2000 || q.PidsLimit < 0 || q.PidsLimit > 65536 {
+				return nil, ErrInvalid
+			}
+			if q.CPUMilli > 0 {
+				a = append(a, fmt.Sprintf("--cpus=%.3f", float64(q.CPUMilli)/1000))
+			}
+			if q.PidsLimit > 0 {
+				a = append(a, fmt.Sprintf("--pids-limit=%d", q.PidsLimit))
 			}
 		}
 		if q.Memory != 0 {

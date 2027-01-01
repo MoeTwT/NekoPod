@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"os/user"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -48,6 +50,19 @@ func api(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 95*time.Second)
 	defer cancel()
+	v, e := dispatch(ctx, q)
+	if e != nil {
+		code := 422
+		if errors.Is(e, engine.ErrInvalid) {
+			code = 400
+		}
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(map[string]string{"error": e.Error()})
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+func local(ctx context.Context, q engine.Request) (any, error) {
 	var v any
 	var e error
 	if q.Action == "status" {
@@ -74,18 +89,14 @@ func api(w http.ResponseWriter, r *http.Request) {
 		}
 		engine.Audit(q.Action, q.Target, e == nil)
 	}
-	if e != nil {
-		code := 422
-		if errors.Is(e, engine.ErrInvalid) {
-			code = 400
-		}
-		w.WriteHeader(code)
-		json.NewEncoder(w).Encode(map[string]string{"error": e.Error()})
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	return v, e
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "guest" {
+		guest()
+		return
+	}
+
 	if len(os.Args) == 2 && os.Args[1] == "subnet" {
 		p, e := engine.PickSubnet(os.Stdin)
 		if e != nil {
@@ -127,5 +138,21 @@ func main() {
 		log.Fatal(e)
 	}
 	srv := http.Server{Handler: http.HandlerFunc(api), ReadTimeout: 8 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
-	log.Fatal(srv.Serve(ln))
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+	stopped := make(chan struct{})
+	go func() {
+		<-sig
+		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+		if err := vmLifecycle(ctx, true); err != nil {
+			log.Printf("enhanced shutdown: %v", err)
+		}
+		close(stopped)
+	}()
+	if err := srv.Serve(ln); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+	<-stopped
 }

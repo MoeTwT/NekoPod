@@ -19,6 +19,12 @@ export type Row = {
 };
 export type Page = "Containers" | "Images" | "Volumes" | "Networks" | "Pods";
 type Snapshot = Record<Page, Row[]> & {
+  VM?: {
+    Installed: boolean;
+    KVM: boolean;
+    FailedPorts?: number[];
+    Running: boolean;
+  };
   PodCreation: boolean;
   PodMembers: boolean;
   Info: {
@@ -56,7 +62,8 @@ export async function call(data: object) {
   return res;
 }
 export const useEngine = defineStore("engine", () => {
-  const data = ref<Snapshot>(),
+  const mode = ref<"native" | "enhanced">("native"),
+    data = ref<Snapshot>(),
     error = ref(""),
     loading = ref(false),
     updated = ref("");
@@ -64,7 +71,7 @@ export const useEngine = defineStore("engine", () => {
     if (loading.value) return;
     loading.value = true;
     try {
-      data.value = await call({ Action: "status" });
+      data.value = await call({ Mode: mode.value, Action: "status" });
       error.value = "";
       updated.value = new Date().toLocaleTimeString();
     } catch (e) {
@@ -74,5 +81,13 @@ export const useEngine = defineStore("engine", () => {
       loading.value = false;
     }
   }
-  return { data, error, loading, updated, refresh };
+  async function select(next: "native" | "enhanced") {
+    if (loading.value || next === mode.value) return;
+    mode.value = next;
+    data.value = undefined;
+    error.value = "";
+    updated.value = "";
+    await refresh();
+  }
+  return { data, error, loading, updated, refresh, mode, select };
 });

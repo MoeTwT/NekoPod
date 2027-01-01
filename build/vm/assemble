@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+cd /
+out=/out
+mkdir -p "$out"/bin "$out"/lib "$out"/bios
+cp /qemu/usr/bin/qemu-system-x86_64 /qemu/lib/ld-musl-x86_64.so.1 "$out"/bin/
+cp -a /qemu/usr/lib/*.so* "$out"/lib/
+cp /qemu/usr/share/seabios/bios-256k.bin /qemu/usr/share/qemu/linuxboot_dma.bin /qemu/usr/share/qemu/kvmvapic.bin "$out"/bios/
+cp /boot/vmlinuz-virt "$out"/linux
+apk --no-network info -v | sort > "$out"/guest-packages
+apk --no-network --root /qemu info -v | sort > "$out"/host-packages
+cp /vm/init /vm/guest /vm/nekopod /app/helper /
+chmod 755 /init /guest /nekopod /helper
+ln -sf /sbin/ip /usr/bin/ip
+cp /vm/containers.conf /etc/containers/containers.conf
+printf '[storage]\ndriver="overlay"\nrunroot="/run/containers/storage"\ngraphroot="/data/storage"\n' >/etc/containers/storage.conf
+# Never copy container-injected host files, SSH keys, device nodes or runtime mounts.
+mkdir -p /tree
+for i in bin sbin lib usr etc var root; do cp -a "/$i" /tree/; done
+cd /tree
+rm -f etc/resolv.conf etc/hosts etc/hostname etc/machine-id etc/mtab
+ln -s /proc/mounts etc/mtab
+mkdir -p dev sys proc run tmp data
+cp /init /guest /nekopod /helper .
+find . -print0 | sort -z | cpio --null -o -H newc --owner=0:0 > /root.cpio
+gzip -n -3c /root.cpio > "$out"/initrd.gz

@@ -63,6 +63,8 @@ const empty = () => ({
   Image: "",
   Memory: 0,
   CPUShares: 0,
+  CPUMilli: 0,
+  PidsLimit: 0,
   Network: "nekopod",
   Pod: "",
   Volume: "",
@@ -77,6 +79,15 @@ const empty = () => ({
 });
 const f = ref(empty());
 const title = computed(() => tabs.find((t) => t[0] === page.value)?.[1]);
+const enhanced = computed(() => store.mode === "enhanced");
+function switchMode(next: "native" | "enhanced") {
+  if (pending.value || store.loading || modal.value || store.mode === next)
+    return;
+  page.value = "overview";
+  query.value = "";
+  toast.value = "";
+  store.select(next);
+}
 const info = computed(() => store.data?.Info);
 const containers = computed(() => store.data?.Containers || []);
 const active = computed(
@@ -102,6 +113,8 @@ const rows = computed(() =>
   ),
 );
 const label: Record<string, string> = {
+  "vm-start": "启动增强引擎",
+  "vm-stop": "关闭增强引擎",
   start: "启动",
   stop: "停止",
   pause: "暂停",
@@ -201,6 +214,7 @@ async function submit() {
     const member = modal.value === "create" && Pod;
     const podOptions = member ? { Pod, Network: "", Port: 0, HostPort: 0 } : {};
     const res = await call({
+      Mode: store.mode,
       Action: modal.value,
       ...(mode.value
         ? {
@@ -258,27 +272,80 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.3.2 · 预览版</small>
+        ><small>v0.4.0 · 预览版</small>
       </footer>
     </aside>
     <main>
       <header>
         <h1>{{ title }}</h1>
+        <div class="engine-switch" role="group" aria-label="运行模式">
+          <button
+            :aria-pressed="!enhanced"
+            :disabled="store.loading || pending"
+            @click="switchMode('native')"
+          >
+            原生模式
+          </button>
+          <button
+            :aria-pressed="enhanced"
+            :disabled="store.loading || pending"
+            @click="switchMode('enhanced')"
+          >
+            增强模式
+          </button>
+        </div>
         <div class="grow"></div>
         <small v-if="store.updated">更新于 {{ store.updated }}</small
         ><button title="刷新" @click="store.refresh" :disabled="store.loading">
           <RefreshCw :class="{ spin: store.loading }" /></button
-        ><button v-if="store.data && add" class="primary" @click="open(add)">
+        ><button v-if="info && add" class="primary" @click="open(add)">
           <component :is="add === 'pull' ? ArrowDownToLine : Plus" />{{
             label[add]
           }}
         </button>
       </header>
-      <Grants v-if="page === 'mcp' && !store.error" />
+      <template v-if="page === 'mcp' && !store.error"
+        ><p v-if="enhanced" class="notice">当前 MCP 授权仅提供原生引擎摘要。</p>
+        <Grants
+      /></template>
       <section v-else-if="store.error" class="empty">
         <ShieldAlert />
         <h2>{{ store.error }}</h2>
         <button @click="store.refresh">重试</button>
+      </section>
+      <section v-else-if="enhanced && store.data && !info" class="vm-intro">
+        <div class="vm-icon"><Server /></div>
+        <h2>增强引擎</h2>
+        <p>
+          通过 KVM 运行独立的 Linux 和 Podman，提供系统调用过滤、CPU
+          硬配额和进程数限制。
+        </p>
+        <dl>
+          <div>
+            <dt>虚拟 CPU</dt>
+            <dd>2 核</dd>
+          </div>
+          <div>
+            <dt>内存</dt>
+            <dd>1 GiB</dd>
+          </div>
+          <div>
+            <dt>独立数据盘</dt>
+            <dd>8 GiB</dd>
+          </div>
+        </dl>
+        <p v-if="!store.data.VM?.Installed" class="notice">
+          请按照安装说明部署配套的增强引擎包。
+        </p>
+        <p v-else-if="!store.data.VM.KVM" class="notice">
+          当前系统无法使用 KVM，请切回原生模式。
+        </p>
+        <button v-else class="primary" @click="open('vm-start')">
+          <Play />启动增强引擎
+        </button>
+        <small
+          >磁盘按需占用空间。两个引擎的数据互相独立，切换视图不会停止容器。</small
+        >
       </section>
       <section v-else-if="!info" class="empty">
         <RefreshCw class="spin" />正在读取引擎状态…
@@ -287,11 +354,16 @@ async function submit() {
         <template v-if="page === 'overview'">
           <div class="engine">
             <Server /><b>Podman {{ info.Version.Version }}</b
-            ><span class="status running">运行中</span><span class="grow"></span
+            ><span class="status running">运行中</span
+            ><span v-if="enhanced" class="status running">KVM · seccomp</span
+            ><span class="grow"></span
             ><small
               >{{ info.Host.Arch }} · Linux {{ info.Host.Kernel }} · cgroup
               {{ info.Host.CgroupVersion }}</small
             >
+            <button v-if="enhanced" @click="open('vm-stop')">
+              <Square />关闭增强引擎
+            </button>
           </div>
           <div class="metrics">
             <button @click="page = 'Containers'">
@@ -322,6 +394,11 @@ async function submit() {
         </template>
         <div class="notice" v-if="page === 'Pods' && !store.data?.PodMembers">
           <TriangleAlert />请先升级 NekoPod 本机管理服务以启用 Pod。
+        </div>
+        <div v-if="store.data?.VM?.FailedPorts?.length" class="notice">
+          <TriangleAlert />以下 NAS 端口未能恢复，请排除占用后重启增强引擎。{{
+            store.data.VM.FailedPorts.join("、")
+          }}
         </div>
         <div class="tools">
           <h2>
@@ -565,7 +642,14 @@ async function submit() {
         </header>
         <article>
           <p v-if="caption" class="caption">{{ caption }}</p>
-          <template v-if="modal === 'pull'"
+          <p v-if="modal === 'vm-start'">
+            启动独立虚拟机，将分配 2 个虚拟 CPU 和 1 GiB
+            内存。上次关闭时运行的增强容器将自动恢复。
+          </p>
+          <p v-else-if="modal === 'vm-stop'" class="notice">
+            将停止增强模式中的所有容器并关闭虚拟机。数据盘会保留，下次启动时恢复原先运行的容器。原生模式不受影响。
+          </p>
+          <template v-else-if="modal === 'pull'"
             ><label
               >完整镜像地址<input
                 required
@@ -579,7 +663,14 @@ async function submit() {
                 autocomplete="off"
                 placeholder="http:// 或 socks5://"
             /></label>
-            <button type="button" @click="f.Proxy = 'http://127.0.0.1:7890'">
+            <button
+              type="button"
+              @click="
+                f.Proxy = enhanced
+                  ? 'http://10.0.2.2:7890'
+                  : 'http://127.0.0.1:7890'
+              "
+            >
               使用 NekoClash 默认地址
             </button></template
           >
@@ -644,6 +735,10 @@ async function submit() {
                   </option>
                 </select></label
               >
+              <small v-if="enhanced && f.Network !== 'none'"
+                >增强引擎运行期间，已映射的 NAS 端口会保留到删除容器或
+                Pod。</small
+              >
               <template v-if="f.Network !== 'none'"
                 ><div class="pair">
                   <label
@@ -672,6 +767,22 @@ async function submit() {
             <template v-if="modal === 'create'">
               <details>
                 <summary>资源、挂载与启动参数</summary>
+                <div class="pair" v-if="enhanced">
+                  <label
+                    >CPU 上限（1000 = 1 核）<input
+                      type="number"
+                      min="0"
+                      max="2000"
+                      v-model.number="f.CPUMilli"
+                  /></label>
+                  <label
+                    >进程数上限（0 默认 512）<input
+                      type="number"
+                      min="0"
+                      max="65536"
+                      v-model.number="f.PidsLimit"
+                  /></label>
+                </div>
                 <div class="pair">
                   <label
                     >内存 MiB（0 不限）<input

@@ -1,6 +1,6 @@
 # 兼容性矩阵
 
-2027-01-01 在 RR 引导的模拟 SA6400、DSM 7.3.2-86009 Update 6、epyc7002、x86_64、Linux 5.10.55+、cgroup v1、Btrfs 上验证。未验证其他型号、ARM64、cgroup v2 或整机重启。
+2027-01-01 在 RR 引导的模拟 SA6400、DSM 7.3.2-86009 Update 6、epyc7002、x86_64、Linux 5.10.55+、cgroup v1、Btrfs 上验证。宿主使用 cgroup v1。可选[增强模式](ENHANCED.md)已在独立 Linux 内核中验证 cgroup v2、seccomp、进程数上限及 CPU 硬配额。未验证其他型号、ARM64 或整机重启。下表为原生模式。
 
 | 项目 | 结果 |
 |---|---|
