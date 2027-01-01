@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { checkAccess } from "./store";
 import { onMounted, onUnmounted, ref } from "vue";
 import { KeyRound, Copy, ShieldCheck } from "@lucide/vue";
 interface Grant {
@@ -28,6 +29,7 @@ async function request(body: object) {
     headers: { "X-NekoPod": "1", "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  checkAccess(res.status);
   if (!res.ok)
     throw new Error(
       res.status === 422

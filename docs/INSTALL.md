@@ -32,3 +32,21 @@
 ## 停用和移除
 
 先停止所有 NekoPod 容器和套件。确认 `readlink /usr/local/bin/nekopod` 指向安装卷的 @NekoPod 目录，检查 `sudo /usr/local/bin/nekopod ps`。在 root 下执行该**私有目录**中的 `./remove`，然后在套件中心卸载。此步骤移除服务、专用 AppArmor 策略和 CLI 链接，保留引擎目录及数据。单独卸载 SPK 不会自动移除 root 服务。不要删除任何共享挂载或其他套件目录。已加载的模块和部分通用 Netavark 链可能留在内核中。
+
+## HTTPS 反向代理
+
+直接使用 DSM 的 HTTPS 端口不需要额外配置。若反向代理接收 HTTPS 后通过内网 HTTP 转发给 DSM，请在受保护的网络中使用固定的代理来源 IP。代理必须保留 Host，并覆盖来自客户端的 X-Forwarded-Host 和 X-Forwarded-Proto。只有具备可靠对端地址的单级代理可用。请勿把未加密的后端端口暴露到公网。
+
+本机管理员可在 /var/packages/NekoPod/etc/https-proxy.json 中配置一条受信规则。例如下面的 peer 表示 DSM 看到的直接代理地址，host 是浏览器访问的域名，非标准端口需一并填写。请替换示例值。不要填写用户的公网 IP、通配符或网段。
+
+```json
+{"peer":"172.19.0.77","host":"nas.example.org"}
+```
+
+使用 root 拥有、组为 NekoPod、权限 0640 的普通文件。先在 root 私有目录写入并检查，再安装到目标位置，避免以 root 跟随套件目录内的符号链接。规则每次请求重新读取。若代理容器重建后地址改变，核实新地址再更新规则。删除规则即恢复只接受直连 HTTPS。
+
+- 401 表示 DSM 会话缺失或无效。重新登录后打开套件。
+- 403 表示权限或访问策略拒绝，检查管理员组与上游代理。
+- 421 表示来源校验失败，检查浏览器 Origin、实际代理 IP、HTTPS 协议及 Host。不要关闭同源保护。
+
+可信代理仅用于识别 HTTPS 入口。仍需 DSM 管理员会话和同源校验，MCP 仍需独立密钥。此配置只影响 NekoPod，不更改其他套件。

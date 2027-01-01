@@ -16,25 +16,25 @@ import (
 )
 
 func reject(code int) { fmt.Printf("Status: %d %s\r\n\r\n{}", code, http.StatusText(code)) }
-func authorized(ctx context.Context) bool {
+func adminStatus(ctx context.Context) int {
 	b, e := exec.CommandContext(ctx, "/usr/syno/synoman/webman/modules/authenticate.cgi").Output()
 	u := strings.TrimSpace(string(b))
 	if e != nil || u == "" || strings.ContainsAny(u, "\r\n\x00") {
-		return false
+		return http.StatusUnauthorized
 	}
 	b, e = exec.CommandContext(ctx, "/usr/bin/id", "-G", "--", u).Output()
 	if e != nil {
-		return false
+		return http.StatusForbidden
 	}
 	for _, g := range strings.Fields(string(b)) {
 		if g == "101" {
-			return true
+			return http.StatusOK
 		}
 	}
-	return false
+	return http.StatusForbidden
 }
 func valid(env func(string) string) bool {
-	return env("REQUEST_METHOD") == "POST" && (env("HTTPS") == "on" || env("REQUEST_SCHEME") == "https") && env("HTTP_HOST") != "" && env("HTTP_ORIGIN") == "https://"+env("HTTP_HOST") && env("HTTP_X_NEKOPOD") == "1" && env("CONTENT_TYPE") == "application/json"
+	return env("REQUEST_METHOD") == "POST" && secure(env) && env("HTTP_HOST") != "" && env("HTTP_ORIGIN") == "https://"+env("HTTP_HOST") && env("HTTP_X_NEKOPOD") == "1" && env("CONTENT_TYPE") == "application/json"
 }
 func main() {
 	fmt.Print("Content-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
@@ -45,12 +45,12 @@ func main() {
 		return
 	}
 	if machine {
-		if os.Getenv("REQUEST_METHOD") != "POST" || os.Getenv("HTTPS") != "on" && os.Getenv("REQUEST_SCHEME") != "https" || os.Getenv("HTTP_ORIGIN") != "" || os.Getenv("HTTP_COOKIE") != "" || os.Getenv("CONTENT_LENGTH") != "0" {
+		if os.Getenv("REQUEST_METHOD") != "POST" || !secure(os.Getenv) || os.Getenv("HTTP_ORIGIN") != "" || os.Getenv("HTTP_COOKIE") != "" || os.Getenv("CONTENT_LENGTH") != "0" {
 			reject(403)
 			return
 		}
 	} else if !valid(os.Getenv) || os.Getenv("HTTP_X_NEKOPOD_TOKEN") != "" {
-		reject(403)
+		reject(http.StatusMisdirectedRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -66,8 +66,8 @@ func main() {
 		summary(&cl)
 		return
 	}
-	if !authorized(ctx) {
-		reject(401)
+	if status := adminStatus(ctx); status != http.StatusOK {
+		reject(status)
 		return
 	}
 	length, e := strconv.Atoi(os.Getenv("CONTENT_LENGTH"))

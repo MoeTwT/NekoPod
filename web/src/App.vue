@@ -272,7 +272,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.4.0 · 预览版</small>
+        ><small>v0.4.1 · 预览版</small>
       </footer>
     </aside>
     <main>

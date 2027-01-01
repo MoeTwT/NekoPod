@@ -45,6 +45,16 @@ type Snapshot = Record<Page, Row[]> & {
     };
   };
 };
+export function checkAccess(status: number) {
+  if (status === 401)
+    throw new Error("DSM 会话无效或已过期，请重新登录 DSM 并打开 NekoPod");
+  if (status === 403)
+    throw new Error("访问被拒绝，请检查 DSM 管理员权限和代理访问规则");
+  if (status === 421)
+    throw new Error(
+      "无法验证 HTTPS 来源。请使用 DSM 直连 HTTPS 地址，或检查 NekoPod 的可信反向代理设置",
+    );
+}
 export async function call(data: object) {
   const r = await fetch("./api.cgi", {
     method: "POST",
@@ -52,8 +62,7 @@ export async function call(data: object) {
     headers: { "Content-Type": "application/json", "X-NekoPod": "1" },
     body: JSON.stringify(data),
   });
-  if ([401, 403].includes(r.status))
-    throw new Error("请使用 DSM 管理员通过 HTTPS 登录后重新打开");
+  checkAccess(r.status);
   if (r.status === 503)
     throw new Error("引擎服务未连接，请检查管理员初始化和服务状态");
   const res = await r.json().catch(() => null);
