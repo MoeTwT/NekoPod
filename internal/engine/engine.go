@@ -20,11 +20,11 @@ import (
 )
 
 const Socket = "/run/nekopod/control.sock"
-const MaxBody = 32768
+const MaxBody = 256 << 10
 
 type Request struct {
-	Mode                                                      string
-	CPUMilli, PidsLimit                                       int
+	Managed                                                   *Managed `json:",omitempty"`
+	CPUSet                                                    string
 	Action, Target, Image, Network, Proxy, Volume, Mount, Pod string
 	HostPort, Port, Memory, CPUShares                         int
 	Command, Env                                              []string
@@ -32,6 +32,7 @@ type Request struct {
 }
 
 var (
+	cpuSet     = regexp.MustCompile(`^[0-9]{1,4}(-[0-9]{1,4})?(,[0-9]{1,4}(-[0-9]{1,4})?)*$`)
 	name       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
 	id         = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	image      = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+(:[a-zA-Z0-9_.-]+|@sha256:[a-f0-9]{64})?$`)
@@ -134,6 +135,10 @@ func (q Request) Args() ([]string, error) {
 		if !name.MatchString(t) || t == "nekopod" {
 			return nil, ErrInvalid
 		}
+		if q.Managed != nil && (q.Action == "network-create" || q.Action == "volume-create") {
+			a, e := q.Managed.args(strings.Split(q.Action, "-"))
+			return append(a, t), e
+		}
 		if q.Action == "network-create" {
 			p, e := netip.ParsePrefix(q.Network)
 			if e != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || p.Bits() != 24 || p != p.Masked() {
@@ -151,6 +156,16 @@ func (q Request) Args() ([]string, error) {
 			return nil, ErrInvalid
 		}
 		a := []string{"run", "-d", "--pull=never", "--security-opt=no-new-privileges", "--http-proxy=false", "--name", t}
+		if q.Managed != nil {
+			if q.Managed.Service == "" || q.Pod != "" {
+				return nil, ErrInvalid
+			}
+			var e error
+			a, e = q.Managed.args(append([]string{"create", "--image-volume=ignore"}, a[2:]...))
+			if e != nil {
+				return nil, e
+			}
+		}
 		if q.Pod != "" {
 			if !id.MatchString(q.Pod) || q.Network != "" || q.Port != 0 || q.HostPort != 0 {
 				return nil, ErrInvalid
@@ -163,16 +178,11 @@ func (q Request) Args() ([]string, error) {
 				return nil, err
 			}
 		}
-		if q.PidsLimit != 0 || q.CPUMilli != 0 {
-			if q.Mode != "enhanced" || q.CPUMilli < 0 || q.CPUMilli > 2000 || q.PidsLimit < 0 || q.PidsLimit > 65536 {
+		if q.CPUSet != "" {
+			if len(q.CPUSet) > 128 || !cpuSet.MatchString(q.CPUSet) {
 				return nil, ErrInvalid
 			}
-			if q.CPUMilli > 0 {
-				a = append(a, fmt.Sprintf("--cpus=%.3f", float64(q.CPUMilli)/1000))
-			}
-			if q.PidsLimit > 0 {
-				a = append(a, fmt.Sprintf("--pids-limit=%d", q.PidsLimit))
-			}
+			a = append(a, "--cpuset-cpus="+q.CPUSet)
 		}
 		if q.Memory != 0 {
 			if q.Memory < 8 || q.Memory > 1048576 {
@@ -245,6 +255,7 @@ func Run(ctx context.Context, extra []string, args ...string) (string, error) {
 }
 
 type Container struct {
+	Owner, Service                    string
 	Id, Image, State, Status, PodName string
 	IsInfra                           bool
 	Names, Networks                   []string
@@ -260,13 +271,15 @@ type Image struct {
 	Names            []string
 	Size, Containers int64
 }
-type Volume struct{ Name, Driver string }
+type Volume struct{ Name, Driver, Owner string }
 type Network struct {
+	Owner        string
 	Name, Driver string
 	Subnets      []struct{ Subnet, Gateway string }
 }
 
 type Snapshot struct {
+	Compose     bool
 	PodCreation bool
 	PodMembers  bool
 	Containers  []Container
@@ -290,6 +303,7 @@ type Snapshot struct {
 
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
+	s.Compose = true
 	s.PodCreation, s.PodMembers = true, true
 	queries := []struct {
 		cmd string
@@ -307,6 +321,16 @@ func Status(ctx context.Context) (Snapshot, error) {
 					s.Pods, e = parsePods(raw)
 				} else {
 					e = json.Unmarshal([]byte(raw), q.dst)
+					if e == nil {
+						switch q.cmd {
+						case "ps -a --pod":
+							e = projectLabels(raw, func(i int, id, service string) { s.Containers[i].Owner = id; s.Containers[i].Service = service })
+						case "network ls":
+							e = projectLabels(raw, func(i int, id, _ string) { s.Networks[i].Owner = id })
+						case "volume ls":
+							e = projectLabels(raw, func(i int, id, _ string) { s.Volumes[i].Owner = id })
+						}
+					}
 				}
 			}
 			if e != nil {

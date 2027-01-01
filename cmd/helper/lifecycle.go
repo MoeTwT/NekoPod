@@ -29,13 +29,6 @@ func lifecycle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	if err := vmLifecycle(ctx, stop); err != nil {
-		if stop {
-			_ = transition(ctx, false)
-		}
-		http.Error(w, err.Error(), 500)
-		return
-	}
 	w.WriteHeader(204)
 }
 func transition(ctx context.Context, stop bool) error {

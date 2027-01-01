@@ -41,16 +41,16 @@ func api(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", 429)
 		return
 	}
-	var q engine.Request
+	var q projectRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, engine.MaxBody))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(&q) != nil || q.Managed != nil || dec.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid", 400)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 95*time.Second)
 	defer cancel()
-	v, e := dispatch(ctx, q)
+	v, e := route(ctx, q)
 	if e != nil {
 		code := 422
 		if errors.Is(e, engine.ErrInvalid) {
@@ -77,7 +77,7 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 				defer podMu.Unlock()
 				e = engine.CheckPod(ctx, q)
 			}
-			if q.Action == "network-create" {
+			if q.Action == "network-create" && q.Managed == nil {
 				e = engine.CheckSubnet(ctx, q.Network)
 			}
 			if q.Action == "pull" {
@@ -92,11 +92,6 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 	return v, e
 }
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "guest" {
-		guest()
-		return
-	}
-
 	if len(os.Args) == 2 && os.Args[1] == "subnet" {
 		p, e := engine.PickSubnet(os.Stdin)
 		if e != nil {
@@ -146,9 +141,8 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
-		if err := vmLifecycle(ctx, true); err != nil {
-			log.Printf("enhanced shutdown: %v", err)
-		}
+		lifecycleMu.Lock()
+		lifecycleMu.Unlock()
 		close(stopped)
 	}()
 	if err := srv.Serve(ln); err != http.ErrServerClosed {

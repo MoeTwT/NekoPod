@@ -1,0 +1,361 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MoeTwT/NekoPod/internal/compose"
+	"github.com/MoeTwT/NekoPod/internal/engine"
+)
+
+type projectRequest struct {
+	engine.Request
+	Files                  compose.Files
+	Revision, Confirm, Job string
+	Pull                   bool
+}
+type release struct {
+	Files  compose.Files
+	Images map[string]string
+}
+type record struct {
+	Name, Owner, Revision string
+	Draft                 compose.Files
+	Active, Previous      *release
+}
+type summary struct {
+	Name, Owner, Revision       string
+	Deployed, Changed, Rollback bool
+}
+
+func (r record) summary() summary {
+	return summary{r.Name, r.Owner, r.Revision, r.Active != nil, r.Active == nil || r.Active.Files != r.Draft, r.Previous != nil}
+}
+func token() string { var b [12]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+func readRecord(path string) (record, error) {
+	var r record
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return r, e
+	}
+	if json.Unmarshal(b, &r) != nil || len(r.Owner) != 24 || !compose.Name.MatchString(r.Name) || r.Name+".json" != filepath.Base(path) {
+		return r, errors.New("项目记录损坏")
+	}
+	return r, nil
+}
+func (r *record) save(path string) error {
+	r.Revision = token()
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return e
+	}
+	f, e := os.CreateTemp(filepath.Dir(path), ".writing-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	e = json.NewEncoder(f).Encode(r)
+	if e == nil {
+		e = f.Sync()
+	}
+	if err := f.Close(); e == nil {
+		e = err
+	}
+	if e != nil {
+		return e
+	}
+	return os.Rename(f.Name(), path)
+}
+
+type job struct {
+	ID, Name, Action, Error string
+	Done                    bool
+}
+type lane struct {
+	write sync.Mutex
+	mu    sync.Mutex
+	jobs  []job
+}
+
+var native lane
+
+func (l *lane) find(id string) (job, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, j := range l.jobs {
+		if j.ID == id {
+			return j, nil
+		}
+	}
+	return job{}, errors.New("任务已过期，请刷新项目状态")
+}
+func (l *lane) finish(j job, err error) {
+	j.Done = true
+	if err != nil {
+		j.Error = err.Error()
+	}
+	engine.Audit(j.Action, j.Name, err == nil)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.jobs[0] = j
+}
+func route(ctx context.Context, q projectRequest) (any, error) {
+	l := &native
+	if !strings.HasPrefix(q.Action, "project-") {
+		switch q.Action {
+		case "status", "logs", "stats":
+		default:
+			if !l.write.TryLock() {
+				return nil, errors.New("当前引擎有任务正在执行")
+			}
+			defer l.write.Unlock()
+		}
+		return local(ctx, q.Request)
+	}
+	dir := filepath.Join("data", "projects")
+	switch q.Action {
+	case "project-job":
+		return l.find(q.Job)
+	case "project-list":
+		entries, e := os.ReadDir(dir)
+		if e != nil && !os.IsNotExist(e) {
+			return nil, e
+		}
+		list := []summary{}
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			r, e := readRecord(filepath.Join(dir, entry.Name()))
+			if e != nil {
+				return nil, e
+			}
+			list = append(list, r.summary())
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		var last *job
+		if len(l.jobs) > 0 {
+			j := l.jobs[0]
+			last = &j
+		}
+		return struct {
+			Projects []summary
+			Last     *job
+		}{list, last}, nil
+	}
+	if !compose.Name.MatchString(q.Target) {
+		return nil, errors.New("项目名需以小写字母或数字开头，限 32 位，可含小写字母、数字、下划线和短横线")
+	}
+	path := filepath.Join(dir, q.Target+".json")
+	if q.Action == "project-validate" {
+		p, e := compose.Compile(ctx, q.Target, token(), q.Files)
+		if e != nil {
+			return nil, e
+		}
+		type preview struct {
+			Name, Image    string
+			Depends        []string
+			HostPort, Port int
+			Loopback       bool
+			Mounts         []string
+		}
+		var out []preview
+		for _, s := range p.Services {
+			v := preview{s.Name, s.Image, s.Depends, s.Request.HostPort, s.Request.Port, s.Request.Loopback, nil}
+			for _, m := range s.Request.Managed.Mounts {
+				v.Mounts = append(v.Mounts, m.Path)
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	}
+	if q.Action == "project-get" {
+		r, e := readRecord(path)
+		if e != nil {
+			return nil, e
+		}
+		return r, nil
+	}
+	if !l.write.TryLock() {
+		return nil, errors.New("当前引擎有任务正在执行，请稍后重试")
+	}
+	async := false
+	defer func() {
+		if !async {
+			l.write.Unlock()
+		}
+	}()
+	r, e := readRecord(path)
+	if os.IsNotExist(e) && q.Action == "project-save" && q.Revision == "" {
+		r = record{Name: q.Target, Owner: token()}
+	} else if e != nil {
+		return nil, errors.New("无法打开项目，请刷新列表")
+	}
+	if q.Revision != r.Revision {
+		return nil, errors.New("项目已被修改，请先导出本地改动，再重新打开")
+	}
+	switch q.Action {
+	case "project-save":
+		if e = q.Files.CheckSize(); e != nil {
+			return nil, e
+		}
+		r.Draft = q.Files
+		if e = r.save(path); e != nil {
+			return nil, e
+		}
+		engine.Audit(q.Action, r.Name, true)
+		return r.summary(), nil
+	case "project-delete", "project-purge", "project-down":
+		if q.Confirm != r.Name {
+			return nil, errors.New("请输入项目名确认")
+		}
+	case "project-start", "project-stop", "project-restart", "project-deploy", "project-rollback":
+	default:
+		return nil, engine.ErrInvalid
+	}
+	if _, e = engine.ProxyEnv(q.Proxy); e != nil {
+		return nil, e
+	}
+	// The job outlives its CGI connection. Hand off a separate lifecycle read
+	// lock so package shutdown cannot interrupt the middle of a replacement.
+	if !lifecycleMu.TryRLock() {
+		return nil, errors.New("套件正在切换状态")
+	}
+	j := job{ID: token(), Name: r.Name, Action: q.Action}
+	l.mu.Lock()
+	l.jobs = append([]job{j}, l.jobs[:min(15, len(l.jobs))]...)
+	l.mu.Unlock()
+	async = true
+	go func() {
+		defer lifecycleMu.RUnlock()
+		defer l.write.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		op := operation{ctx: ctx, path: path, r: r, run: local}
+		l.finish(j, op.execute(q))
+	}()
+	return j, nil
+}
+
+type operation struct {
+	ctx  context.Context
+	path string
+	r    record
+	run  func(context.Context, engine.Request) (any, error)
+}
+
+func (o *operation) request(q engine.Request) (any, error) {
+	return o.run(o.ctx, q)
+}
+func (o *operation) snapshot() (engine.Snapshot, error) {
+	v, e := o.request(engine.Request{Action: "status"})
+	var s engine.Snapshot
+	if e != nil {
+		return s, e
+	}
+	s, ok := v.(engine.Snapshot)
+	if !ok {
+		return s, errors.New("读取原生引擎状态失败")
+	}
+	return s, nil
+}
+func (o *operation) action(a, target string) error {
+	_, e := o.request(engine.Request{Action: a, Target: target})
+	return e
+}
+
+func (o *operation) execute(q projectRequest) error {
+	r := &o.r
+	s, e := o.snapshot()
+	if e != nil {
+		return e
+	}
+	var old compose.Plan
+	if r.Active != nil {
+		old, e = compose.Compile(o.ctx, r.Name, r.Owner, r.Active.Files)
+		if e != nil {
+			return e
+		}
+	}
+	switch q.Action {
+	case "project-start", "project-stop", "project-restart":
+		if r.Active == nil {
+			return errors.New("请先部署项目")
+		}
+		return o.control(s, old, strings.TrimPrefix(q.Action, "project-"))
+	case "project-down", "project-delete", "project-purge":
+		if e = o.control(s, old, "down"); e != nil {
+			return e
+		}
+		for _, n := range s.Networks {
+			if n.Owner == r.Owner {
+				if e = o.action("network-rm", n.Name); e != nil {
+					return e
+				}
+			}
+		}
+		if q.Action == "project-down" {
+			r.Active = nil
+			r.Previous = nil
+			return r.save(o.path)
+		}
+		if q.Action == "project-purge" {
+			for _, v := range s.Volumes {
+				if v.Owner == r.Owner {
+					if e = o.action("volume-rm", v.Name); e != nil {
+						return e
+					}
+				}
+			}
+		}
+		return os.Remove(o.path)
+	}
+	next := &release{Files: r.Draft, Images: map[string]string{}}
+	if q.Action == "project-rollback" {
+		if r.Previous == nil {
+			return errors.New("没有可回退的版本")
+		}
+		next = r.Previous
+	}
+	plan, e := compose.Compile(o.ctx, r.Name, r.Owner, next.Files)
+	if e != nil {
+		return e
+	}
+	if e = o.prepare(s, plan, next, q); e != nil {
+		return e
+	}
+	if e = o.resources(s, plan); e != nil {
+		return e
+	}
+	if e = o.control(s, old, "down"); e == nil {
+		e = o.launch(plan, next, nil)
+	}
+	if e == nil {
+		updated := *r
+		updated.Previous = r.Active
+		updated.Active = next
+		if q.Action == "project-rollback" {
+			updated.Draft = next.Files
+		}
+		e = updated.save(o.path)
+	}
+	if e != nil {
+		if recovery := o.recover(s, old, plan); recovery != nil {
+			return fmt.Errorf("%w；恢复未完成，请检查项目资源: %v", e, recovery)
+		}
+		if r.Active == nil {
+			return fmt.Errorf("%w；已清理本次容器，保留项目卷", e)
+		}
+		return fmt.Errorf("%w；已恢复原部署", e)
+	}
+	return nil
+}

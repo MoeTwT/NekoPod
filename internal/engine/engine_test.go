@@ -109,20 +109,3 @@ func TestPodCompatibility(t *testing.T) {
 		t.Fatal("unmanaged pod")
 	}
 }
-
-func TestEnhancedLimits(t *testing.T) {
-	q := Request{Action: "create", Mode: "enhanced", Image: strings.Repeat("1", 64), Target: "web", Network: "nekopod", CPUMilli: 500, PidsLimit: 64}
-	a, e := q.Args()
-	if e != nil || !slices.Contains(a, "--cpus=0.500") || !slices.Contains(a, "--pids-limit=64") {
-		t.Fatal(a, e)
-	}
-	for _, bad := range []struct {
-		mode      string
-		cpu, pids int
-	}{{"native", 500, 64}, {"", 1, 0}, {"enhanced", -1, 64}, {"enhanced", 2001, 1}, {"enhanced", 0, -1}, {"enhanced", 500, 65537}} {
-		q.Mode, q.CPUMilli, q.PidsLimit = bad.mode, bad.cpu, bad.pids
-		if _, e = q.Args(); e == nil {
-			t.Fatal(bad)
-		}
-	}
-}

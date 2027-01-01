@@ -1,3 +1,0 @@
-#!/bin/sh
-export HOME=/root TMPDIR=/data/tmp XDG_RUNTIME_DIR=/run/user/0
-exec /usr/bin/podman "$@"

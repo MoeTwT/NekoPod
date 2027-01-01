@@ -1,0 +1,54 @@
+package compose
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+const testOwner = "0123456789abcdefabcdef12"
+const example = `services:
+  api:
+    image: busybox:${TAG}
+    environment:
+      MESSAGE: ${MSG:-welcome}
+    command: ["sh", "-c", "echo $$MESSAGE"]
+    ports: ["127.0.0.1:38080:80"]
+    depends_on: [db]
+    volumes: ["store:/data:ro"]
+  db:
+    image: redis:7
+volumes:
+  store:
+`
+
+func TestPlan(t *testing.T) {
+	t.Setenv("MSG", "host-secret")
+	f := Files{YAML: example, EnvFile: "TAG=1.37.0", Override: "services:\n  api:\n    mem_limit: 64m\n    cpuset: '0-1'"}
+	{
+		p, e := Compile(context.Background(), "demo", testOwner, f)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if len(p.Services) != 2 || p.Services[0].Name != "db" || p.Services[1].Image != "docker.io/library/busybox:1.37.0" {
+			t.Fatal(p)
+		}
+		q := p.Services[1].Request
+		if q.CPUSet != "0-1" || q.Memory != 64 || !q.Loopback || q.HostPort != 38080 || !q.Managed.Mounts[0].ReadOnly || q.Env[0] != "MESSAGE=welcome" || q.Command[2] != "echo $MESSAGE" {
+			t.Fatal(q)
+		}
+	}
+}
+func TestDenied(t *testing.T) {
+	for _, field := range []string{"build: .", "privileged: true", "env_file: /etc/passwd", "extends: {file: /tmp/a}", "volumes: ['/tmp:/data']", "network_mode: host", "devices: [/dev/null]", "cpus: 1", "pids_limit: 64", "cpuset: --privileged", "ports: ['1234:53/udp']", "depends_on: [api]", "volumes: [v:/etc]", "restart: '--privileged'", "image: a"} {
+		f := Files{YAML: "services:\n  api:\n    image: busybox\n    " + field + "\nvolumes:\n  v:"}
+		if _, e := Compile(context.Background(), "demo", testOwner, f); e == nil {
+			t.Error(field)
+		}
+	}
+	for _, extra := range []string{"include: [/tmp/file]", "volumes: {store: {external: true}}", "services: {}\n---\nservices: {}", "services: {api: {ports: ['127.0.0.1:38080:81']}}"} {
+		if _, e := Compile(context.Background(), "demo", testOwner, Files{YAML: strings.ReplaceAll(example, "${TAG}", "latest"), Override: extra}); e == nil {
+			t.Error(extra)
+		}
+	}
+}

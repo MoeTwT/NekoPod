@@ -20,4 +20,8 @@ NekoPod 0.3.2 创建 Pod 时保留基础容器并使用 `--share-parent=false`�
 
 [RR 的 7.3 基础配置](https://github.com/RROrg/dsm_linux/blob/epyc7002-7.3-5.10.55/synology/synoconfigs/epyc7002)关闭了上述三类功能。运行中的系统也没有提供这些接口。基础配置不能代替实际引导版本的最终配置。[Linux 5.10 调度与控制组配置](https://github.com/torvalds/linux/blob/v5.10/init/Kconfig)和[架构配置](https://github.com/torvalds/linux/blob/v5.10/arch/Kconfig)将它们定义为布尔选项，不能编译为独立可加载模块。AppArmor 和 CPU 权重仍可使用，但不能提供等价功能。
 
-需要所有能力时，可评估独立虚拟机的 Linux 内核，或在隔离测试机验证与当前 RR、DSM 构建和模块匹配的定制内核。前者只影响虚拟机内的工作负载。后者需准备可回退的原引导、独立数据备份和本地控制台，另行验证磁盘、网络、存储卷、套件及升级兼容性。NekoPod 不修改宿主内核或引导。从 0.4.0 开始可选用[增强模式](ENHANCED.md)，在独立虚拟机中提供这三项能力。
+## 原生运行的边界
+
+在测试机上，PR_GET_SECCOMP 返回 EINVAL，seccomp 系统调用查询返回 ENOSYS。安装 libseccomp 或设置容器选项无法添加该系统调用。AppArmor 已强制执行，实测禁止提权标记为 1，绑核后 Cpus_allowed_list 为 0。绑核无法设置半核这样的时间上限。
+
+更换内核需单独验证引导、网卡、存储驱动与第三方模块。对比 [RR 源码](https://github.com/RROrg/dsm_linux/tree/fc9916bbe678400c962146b63e162d02e0dfeaaf) 的两份本地构建，启用上述四项后 task_struct 大小由 7104 变成 7168 字节。这是源码实验，不能据此推断实机二进制兼容。仅版本字符串相同不足以保证模块可以安全复用。请先在独立介质准备可恢复的引导和数据备份，使用空白测试盘验证。套件不会修改宿主引导或内核。
