@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
+
 	"regexp"
 	"strings"
 	"time"
@@ -19,20 +19,11 @@ var noChallenge = errors.New("仓库未要求受支持的 HTTPS 认证，未保�
 // A public /v2/ returning 200 can make podman login appear successful even
 // when the registry has never checked the supplied credentials.
 func challenge(ctx context.Context, site, addr string) error {
-	host := site
-	if host == "docker.io" {
-		host = "registry-1.docker.io"
+	client, e := registryClient(addr)
+	if e != nil {
+		return e
 	}
-	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 65536}
-	if addr != "" {
-		u, e := url.Parse(addr)
-		if e != nil {
-			return engine.ErrInvalid
-		}
-		tr.Proxy = http.ProxyURL(u)
-	}
-	defer tr.CloseIdleConnections()
-	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	host := registryHost(site)
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/v2/", nil)
 	if e != nil {
 		return engine.ErrInvalid

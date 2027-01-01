@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import {
   KeyRound,
+  FolderOpen,
   LogOut,
   Plus,
   X,
@@ -16,10 +17,13 @@ const props = defineProps<{
   image?: string;
   proxy: string;
   allowPull?: boolean;
+  allowBrowse?: boolean;
 }>();
 const emit = defineEmits<{
   visible: [boolean];
   pull: [string, string];
+  browse: [string, string];
+  changed: [string[]];
   connection: [string];
 }>();
 const dialog = ref<HTMLDialogElement>();
@@ -115,6 +119,11 @@ function pull(host: string) {
   close();
   emit("pull", host + "/", route);
 }
+function browse(host: string) {
+  const route = connection.value;
+  close();
+  emit("browse", host, route);
+}
 async function submit() {
   if (busy.value || state.value === "list") return;
   const remove = state.value === "remove";
@@ -140,6 +149,7 @@ async function submit() {
     });
     password.value = "";
     apply(await response);
+    emit("changed", hosts.value);
     reset();
     message.value = host + (remove ? " 已退出登录" : " 已登录");
     if (!remove && props.image !== undefined && host === target.value) {
@@ -177,7 +187,7 @@ async function submit() {
   >
     <KeyRound /><span>仓库登录</span>
   </button>
-  <Teleport to=".shell">
+  <Teleport to="#dialogs">
     <dialog
       ref="dialog"
       :aria-label="title"
@@ -208,6 +218,13 @@ async function submit() {
               <div class="site" v-for="host in hosts" :key="host">
                 <strong>{{ host }}</strong>
                 <div class="buttons">
+                  <button
+                    v-if="allowBrowse"
+                    type="button"
+                    @click="browse(host)"
+                  >
+                    <FolderOpen />浏览目录
+                  </button>
                   <button v-if="allowPull" type="button" @click="pull(host)">
                     <ArrowDownToLine />拉取镜像
                   </button>

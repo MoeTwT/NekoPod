@@ -95,7 +95,13 @@ func (s *Accounts) List() (View, error) {
 }
 func (s *Accounts) ForImage(image string) (*Login, error) {
 	host, _, found := strings.Cut(image, "/")
-	if !found || !ValidHost(host) {
+	if !found {
+		return nil, errors.New("镜像仓库地址无效")
+	}
+	return s.forHost(host)
+}
+func (s *Accounts) forHost(host string) (*Login, error) {
+	if !ValidHost(host) {
 		return nil, errors.New("镜像仓库地址无效")
 	}
 	s.mu.Lock()

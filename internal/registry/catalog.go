@@ -1,5 +1,5 @@
 // Package registry handles public catalog queries and private registry logins.
-// Catalog requests use fixed HTTPS endpoints and never receive login data.
+// Public search uses fixed HTTPS endpoints and never receives login data.
 package registry
 
 import (
@@ -128,7 +128,7 @@ func lookup(ctx context.Context, p proxy.Policy, choice string, q Query, get fun
 	return Page{}, unavailable
 }
 
-func fetch(ctx context.Context, endpoint, address string) ([]byte, error) {
+func registryClient(address string) (*http.Client, error) {
 	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 65536}
 	if address != "" {
 		u, e := url.Parse(address)
@@ -137,8 +137,15 @@ func fetch(ctx context.Context, endpoint, address string) ([]byte, error) {
 		}
 		tr.Proxy = http.ProxyURL(u)
 	}
-	defer tr.CloseIdleConnections()
-	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}
+
+func fetch(ctx context.Context, endpoint, address string) ([]byte, error) {
+	client, e := registryClient(address)
+	if e != nil {
+		return nil, e
+	}
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if e != nil {
 		return nil, engine.ErrInvalid

@@ -27,7 +27,7 @@ function close() {
   >
     <Cable />
   </button>
-  <Teleport to=".shell">
+  <Teleport to="#dialogs">
     <dialog
       ref="dialog"
       aria-label="镜像拉取代理设置"

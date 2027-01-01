@@ -20,6 +20,7 @@ import (
 )
 
 type projectRequest struct {
+	Cursor, Tag          string
 	Login                *registry.Login
 	Registry             string
 	Page                 int
@@ -134,6 +135,15 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			return transfers.status(), nil
 		case "image-pull-cancel":
 			return transfers.cancelJob(q.Job)
+		case "registry-catalog", "registry-private-tags", "registry-manifest":
+			if (q.Action == "registry-catalog") != (q.Target == "") || (q.Action == "registry-manifest") != (q.Tag != "") {
+				return nil, engine.ErrInvalid
+			}
+			policy, err := proxies.Read()
+			if err != nil {
+				return nil, err
+			}
+			return accounts.Browse(ctx, policy, q.Proxy, registry.PrivateQuery{Host: q.Registry, Repo: q.Target, Last: q.Cursor, Tag: q.Tag})
 		case "registry-search", "registry-tags":
 			policy, err := proxies.Read()
 			if err != nil {
