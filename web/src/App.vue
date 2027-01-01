@@ -75,6 +75,8 @@ const empty = () => ({
   Memory: 0,
   CPUShares: 0,
   CPUSet: "",
+  CPUMilli: 0,
+  PidsLimit: 0,
   Network: "nekopod",
   Pod: "",
   Volume: "",
@@ -176,8 +178,11 @@ onMounted(() => {
       !pending.value &&
       !editing.value &&
       !modal.value
-    )
-      store.refresh();
+    ) {
+      if (["overview", "Containers", "projects"].includes(page.value))
+        store.poll();
+      else store.refresh();
+    }
   }, 3000);
 });
 onUnmounted(() => {
@@ -219,11 +224,15 @@ async function submit() {
     const { args, env, Pod, ...body } = f.value;
     const member = modal.value === "create" && Pod;
     const podOptions = member ? { Pod, Network: "", Port: 0, HostPort: 0 } : {};
+    const { CPUMilli, PidsLimit, CPUSet, ...common } = body;
     const res = await call({
       Action: modal.value,
       ...(mode.value
         ? {
-            ...body,
+            ...common,
+            ...(CPUSet ? { CPUSet } : {}),
+            ...(store.data?.Limits?.Quota ? { CPUMilli } : {}),
+            ...(store.data?.Limits?.Pids ? { PidsLimit } : {}),
             ...podOptions,
             Env: env.split("\n").filter(Boolean),
             Command: args.split("\n").filter(Boolean),
@@ -279,7 +288,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.5.0 · 预览版</small>
+        ><small>v0.5.1 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -343,6 +352,30 @@ async function submit() {
               />
             </div>
           </div>
+          <details class="caps" v-if="store.data?.Limits">
+            <summary>原生内核能力</summary>
+            <dl>
+              <div
+                v-for="[key, value] in [
+                  [
+                    '系统调用过滤 (seccomp)',
+                    info.Host.Security.SeccompEnabled ? '已启用' : '未启用',
+                  ],
+                  [
+                    'AppArmor',
+                    info.Host.Security.ApparmorEnabled ? '已启用' : '未启用',
+                  ],
+                  ['可绑定的 CPU', store.data.Limits.CPUs || '不可用'],
+                  ['CPU 时间配额', store.data.Limits.Quota ? '可用' : '不可用'],
+                  ['进程数上限', store.data.Limits.Pids ? '可用' : '不可用'],
+                ]"
+                :key="key"
+              >
+                <dt>{{ key }}</dt>
+                <dd>{{ value }}</dd>
+              </div>
+            </dl>
+          </details>
           <div class="notice" v-if="!info.Host.Security.SeccompEnabled">
             <TriangleAlert />
             <div>
@@ -444,9 +477,11 @@ async function submit() {
                             ? "已暂停"
                             : r.State
                     }}</span
-                    ><small v-for="p in r.Ports" :key="p.host_port"
+                    ><small
+                      v-for="p in r.Ports"
+                      :key="p.host_port + '/' + p.protocol"
                       >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
-                      {{ p.container_port }}</small
+                      {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
                     ></template
                   ><template v-else>{{
                     page === "Images"
@@ -733,8 +768,28 @@ async function submit() {
             <template v-if="modal === 'create'">
               <details>
                 <summary>资源、挂载与启动参数</summary>
-                <label
-                  >绑定 CPU（可选）<input
+                <div class="pair">
+                  <label v-if="store.data?.Limits?.Quota"
+                    >CPU 上限（1000 = 1 核）
+                    <input
+                      type="number"
+                      min="0"
+                      max="1024000"
+                      v-model.number="f.CPUMilli"
+                      required
+                  /></label>
+                  <label v-if="store.data?.Limits?.Pids"
+                    >进程数上限（0 不限）
+                    <input
+                      type="number"
+                      min="0"
+                      max="4194304"
+                      v-model.number="f.PidsLimit"
+                      required
+                  /></label>
+                </div>
+                <label v-if="store.data?.Limits?.CPUs"
+                  >绑定 CPU（可用 {{ store.data.Limits.CPUs }}）<input
                     v-model.trim="f.CPUSet"
                     placeholder="例如 0 或 0-1,3"
                 /></label>

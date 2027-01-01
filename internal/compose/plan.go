@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 
 	"regexp"
 	"slices"
@@ -139,7 +140,7 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 	}
 	prefix := "np-" + name + "-" + owner[:10] + "-"
 	plan.Network = prefix + "default"
-	used := map[int]bool{}
+	used := map[string]bool{}
 	done := map[string]bool{}
 	var visit func(string) error
 	visit = func(n string) error {
@@ -175,11 +176,12 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 		if s.MemLimit%(1<<20) != 0 {
 			return fmt.Errorf("%s 内存需为整 MiB", n)
 		}
-		if s.CPUS != 0 || s.PidsLimit != 0 {
-			return fmt.Errorf("%s 的 cpus 或 pids_limit 在此 DSM 内核上不可用。可用 cpuset 绑核或 cpu_shares 设置权重", n)
+		milli := math.Round(float64(s.CPUS) * 1000)
+		if s.CPUS < 0 || s.CPUS > 1024 || float32(milli/1000) != s.CPUS {
+			return fmt.Errorf("%s 的 cpus 需为正数且最多三位小数", n)
 		}
 		m := &engine.Managed{Owner: owner, Project: name, Service: n, Restart: s.Restart, Entrypoint: s.Entrypoint, ReadOnly: s.ReadOnly}
-		q := engine.Request{Action: "create", Target: prefix + n, Network: plan.Network, Managed: m, Command: s.Command, Memory: int(s.MemLimit >> 20), CPUShares: int(s.CPUShares), CPUSet: s.CPUSet}
+		q := engine.Request{Action: "create", Target: prefix + n, Network: plan.Network, Managed: m, Command: s.Command, Memory: int(s.MemLimit >> 20), CPUShares: int(s.CPUShares), CPUSet: s.CPUSet, CPUMilli: int(milli), PidsLimit: int(s.PidsLimit)}
 		if s.Command != nil && len(s.Command) == 0 {
 			return fmt.Errorf("%s 暂不支持清空镜像命令", n)
 		}
@@ -194,21 +196,20 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 			}
 			q.Env = append(q.Env, k+"="+*v)
 		}
-		if len(s.Ports) > 1 {
-			return fmt.Errorf("%s 每个服务仅支持一个固定 TCP 端口", n)
+		if len(s.Ports) > 16 {
+			return fmt.Errorf("%s 每个服务最多支持 16 个端口映射", n)
 		}
 		for _, port := range s.Ports {
 			h, e := strconv.Atoi(port.Published)
-			if e != nil || h < 1024 || h > 65535 || port.Target < 1 || port.Target > 65535 || port.Protocol != "tcp" || !slices.Contains([]string{"", "127.0.0.1", "0.0.0.0"}, port.HostIP) {
-				return fmt.Errorf("%s 需要固定 TCP 端口，宿主端口为 1024–65535，地址为 127.0.0.1 或 0.0.0.0", n)
+			if e != nil || h < 1024 || h > 65535 || port.Target < 1 || port.Target > 65535 || (port.Protocol != "tcp" && port.Protocol != "udp") || !slices.Contains([]string{"", "127.0.0.1", "0.0.0.0"}, port.HostIP) {
+				return fmt.Errorf("%s 需要固定 TCP 或 UDP 端口，宿主端口为 1024–65535，地址为 127.0.0.1 或 0.0.0.0", n)
 			}
-			if used[h] {
-				return fmt.Errorf("项目内重复使用端口 %d", h)
+			key := fmt.Sprintf("%d/%s", h, port.Protocol)
+			if used[key] {
+				return fmt.Errorf("项目内重复使用端口 %s", key)
 			}
-			used[h] = true
-			q.HostPort = h
-			q.Port = int(port.Target)
-			q.Loopback = port.HostIP == "127.0.0.1"
+			used[key] = true
+			m.Ports = append(m.Ports, engine.Binding{HostPort: h, Port: int(port.Target), Loopback: port.HostIP == "127.0.0.1", Protocol: port.Protocol})
 		}
 		for _, v := range s.Volumes {
 			_, declared := p.Volumes[v.Source]

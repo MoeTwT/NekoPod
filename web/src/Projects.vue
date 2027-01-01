@@ -33,9 +33,16 @@ type Preview = {
   Name: string;
   Image: string;
   Depends?: string[];
-  HostPort: number;
-  Port: number;
-  Loopback: boolean;
+  Ports?: {
+    HostPort: number;
+    Port: number;
+    Loopback: boolean;
+    Protocol: string;
+  }[];
+  CPUSet: string;
+  CPUMilli: number;
+  PidsLimit: number;
+  Memory: number;
   Mounts?: string[];
 };
 type Job = {
@@ -127,7 +134,7 @@ let timer = 0,
   live = true,
   loading = false;
 async function load() {
-  if (loading || !live || !store.data?.Compose) return;
+  if (loading || !live || !store.data?.Compose || !store.data.Limits) return;
   loading = true;
   try {
     const r = await api("list");
@@ -300,8 +307,11 @@ function download() {
 }
 </script>
 <template>
-  <div v-if="!store.data?.Compose && !edit" class="notice">
-    请更新 NekoPod 本机管理服务以启用项目管理。
+  <div
+    v-if="(!store.data?.Compose || !store.data.Limits) && !edit"
+    class="notice"
+  >
+    请将 NekoPod 本机管理服务更新到 0.5.1 或更高版本，以启用新版项目管理。
   </div>
   <section v-else class="projects">
     <div v-if="!edit" class="tools">
@@ -351,10 +361,23 @@ function download() {
           >
         </div>
         <div class="actions" v-if="current.Deployed">
-          <button :disabled="busy" @click="submit('start')">
+          <button
+            :disabled="busy || running(current) === members(current).length"
+            @click="submit('start')"
+          >
             <Play />启动
           </button>
-          <button :disabled="busy" @click="ask('stop')"><Square />停止</button>
+          <button
+            :disabled="
+              busy ||
+              !members(current).some((c) =>
+                ['running', 'paused'].includes(c.State || ''),
+              )
+            "
+            @click="ask('stop')"
+          >
+            <Square />停止
+          </button>
           <button :disabled="busy" @click="ask('restart')">
             <RotateCw />重启
           </button>
@@ -391,9 +414,11 @@ function download() {
                   }}</span>
                 </td>
                 <td>
-                  <small v-for="p in c.Ports" :key="p.host_port"
+                  <small
+                    v-for="p in c.Ports"
+                    :key="p.host_port + '/' + p.protocol"
                     >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
-                    {{ p.container_port }}</small
+                    {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
                   >
                 </td>
                 <td>
@@ -519,15 +544,20 @@ function download() {
             <div class="actions"><Check /><b>校验通过 · 按以下顺序启动</b></div>
             <div class="service" v-for="(s, i) in plan" :key="s.Name">
               <b>{{ i + 1 }}. {{ s.Name }}</b> · {{ s.Image }}
-              <span v-if="s.HostPort">
-                · {{ s.Loopback ? "127.0.0.1" : "所有 IPv4 地址" }}:{{
-                  s.HostPort
+              <span v-for="p in s.Ports" :key="p.HostPort + '/' + p.Protocol">
+                · {{ p.Loopback ? "127.0.0.1" : "所有 IPv4 地址" }}:{{
+                  p.HostPort
                 }}
-                → {{ s.Port }}</span
-              ><span v-if="s.Mounts?.length"> · {{ s.Mounts.join("、") }}</span>
+                → {{ p.Port }}/{{ p.Protocol }}</span
+              >
+              <span v-if="s.Memory"> · {{ s.Memory }} MiB</span>
+              <span v-if="s.CPUSet"> · 绑定 CPU {{ s.CPUSet }}</span>
+              <span v-if="s.CPUMilli"> · {{ s.CPUMilli / 1000 }} 核</span>
+              <span v-if="s.PidsLimit"> · 最多 {{ s.PidsLimit }} 个进程</span>
+              <span v-if="s.Mounts?.length"> · {{ s.Mounts.join("、") }}</span>
             </div>
             <p
-              v-if="plan.some((s) => s.HostPort && !s.Loopback)"
+              v-if="plan.some((s) => s.Ports?.some((p) => !p.Loopback))"
               class="notice"
             >
               端口将对所有 IPv4 地址开放，请检查防火墙。

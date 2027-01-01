@@ -111,6 +111,8 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	l := &native
 	if !strings.HasPrefix(q.Action, "project-") {
 		switch q.Action {
+		case "activity":
+			return engine.Activity(ctx)
 		case "status", "logs", "stats":
 		default:
 			if !l.write.TryLock() {
@@ -157,20 +159,35 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	path := filepath.Join(dir, q.Target+".json")
 	if q.Action == "project-validate" {
-		p, e := compose.Compile(ctx, q.Target, token(), q.Files)
+		owner := token()
+		if r, err := readRecord(path); err == nil {
+			owner = r.Owner
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+		p, e := compose.Compile(ctx, q.Target, owner, q.Files)
 		if e != nil {
 			return nil, e
 		}
+		s := engine.Snapshot{Limits: engine.DetectLimits()}
+		s.Containers, e = engine.Activity(ctx)
+		if e != nil {
+			return nil, e
+		}
+		if e = preflight(owner, s, p); e != nil {
+			return nil, e
+		}
 		type preview struct {
-			Name, Image    string
-			Depends        []string
-			HostPort, Port int
-			Loopback       bool
-			Mounts         []string
+			Name, Image                 string
+			Depends                     []string
+			Ports                       []engine.Binding
+			CPUSet                      string
+			CPUMilli, PidsLimit, Memory int
+			Mounts                      []string
 		}
 		var out []preview
 		for _, s := range p.Services {
-			v := preview{s.Name, s.Image, s.Depends, s.Request.HostPort, s.Request.Port, s.Request.Loopback, nil}
+			v := preview{Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
 			for _, m := range s.Request.Managed.Mounts {
 				v.Mounts = append(v.Mounts, m.Path)
 			}

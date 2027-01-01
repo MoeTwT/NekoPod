@@ -23,6 +23,7 @@ const Socket = "/run/nekopod/control.sock"
 const MaxBody = 256 << 10
 
 type Request struct {
+	CPUMilli, PidsLimit                                       int
 	Managed                                                   *Managed `json:",omitempty"`
 	CPUSet                                                    string
 	Action, Target, Image, Network, Proxy, Volume, Mount, Pod string
@@ -178,8 +179,20 @@ func (q Request) Args() ([]string, error) {
 				return nil, err
 			}
 		}
+		if q.CPUMilli != 0 {
+			if q.CPUMilli < 10 || q.CPUMilli > 1024000 {
+				return nil, ErrInvalid
+			}
+			a = append(a, fmt.Sprintf("--cpus=%.3f", float64(q.CPUMilli)/1000))
+		}
+		if q.PidsLimit != 0 {
+			if q.PidsLimit < 1 || q.PidsLimit > 4194304 {
+				return nil, ErrInvalid
+			}
+			a = append(a, fmt.Sprintf("--pids-limit=%d", q.PidsLimit))
+		}
 		if q.CPUSet != "" {
-			if len(q.CPUSet) > 128 || !cpuSet.MatchString(q.CPUSet) {
+			if _, e := cpuList(q.CPUSet); len(q.CPUSet) > 128 || e != nil {
 				return nil, ErrInvalid
 			}
 			a = append(a, "--cpuset-cpus="+q.CPUSet)
@@ -279,6 +292,7 @@ type Network struct {
 }
 
 type Snapshot struct {
+	Limits      Limits
 	Compose     bool
 	PodCreation bool
 	PodMembers  bool
@@ -301,9 +315,35 @@ type Snapshot struct {
 	}
 }
 
+// Activity only asks Podman for the volatile container list. Keep the
+// filtering and label handling identical to the full snapshot.
+func Activity(ctx context.Context) ([]Container, error) {
+	raw, e := Run(ctx, nil, "ps", "-a", "--pod", "--format", "json")
+	if e != nil {
+		return nil, e
+	}
+	return parseContainers(raw)
+}
+func parseContainers(raw string) ([]Container, error) {
+	var rows []Container
+	if e := json.Unmarshal([]byte(raw), &rows); e != nil {
+		return nil, e
+	}
+	if e := projectLabels(raw, func(i int, id, service string) { rows[i].Owner = id; rows[i].Service = service }); e != nil {
+		return nil, e
+	}
+	visible := make([]Container, 0, len(rows))
+	for _, c := range rows {
+		if !c.IsInfra {
+			visible = append(visible, c)
+		}
+	}
+	return visible, nil
+}
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.Compose = true
+	s.Limits = DetectLimits()
 	s.PodCreation, s.PodMembers = true, true
 	queries := []struct {
 		cmd string
@@ -317,14 +357,14 @@ func Status(ctx context.Context) (Snapshot, error) {
 			defer wg.Done()
 			raw, e := Run(ctx, nil, append(strings.Fields(q.cmd), "--format", "json")...)
 			if e == nil {
-				if q.cmd == "pod ps" {
+				if q.cmd == "ps -a --pod" {
+					s.Containers, e = parseContainers(raw)
+				} else if q.cmd == "pod ps" {
 					s.Pods, e = parsePods(raw)
 				} else {
 					e = json.Unmarshal([]byte(raw), q.dst)
 					if e == nil {
 						switch q.cmd {
-						case "ps -a --pod":
-							e = projectLabels(raw, func(i int, id, service string) { s.Containers[i].Owner = id; s.Containers[i].Service = service })
 						case "network ls":
 							e = projectLabels(raw, func(i int, id, _ string) { s.Networks[i].Owner = id })
 						case "volume ls":
@@ -339,13 +379,6 @@ func Status(ctx context.Context) (Snapshot, error) {
 		}()
 	}
 	wg.Wait()
-	visible := s.Containers[:0]
-	for _, c := range s.Containers {
-		if !c.IsInfra {
-			visible = append(visible, c)
-		}
-	}
-	s.Containers = visible
 	return s, errors.Join(errs...)
 }
 func Audit(action, target string, ok bool) {

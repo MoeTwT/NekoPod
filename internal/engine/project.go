@@ -11,7 +11,13 @@ type ProjectMount struct {
 	Name, Path string
 	ReadOnly   bool
 }
+type Binding struct {
+	HostPort, Port int
+	Loopback       bool
+	Protocol       string
+}
 type Managed struct {
+	Ports                            []Binding
 	Owner, Project, Service, Restart string
 	Entrypoint                       []string
 	Mounts                           []ProjectMount

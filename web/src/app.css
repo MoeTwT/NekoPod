@@ -485,3 +485,24 @@ pre {
     grid-template-columns: 1fr 1fr 1.2fr;
   }
 }
+
+.caps summary {
+  font-size: 13px;
+}
+.caps dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 12px;
+  padding: 14px;
+  background: var(--nav);
+  border-radius: 8px;
+}
+.caps dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.caps dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

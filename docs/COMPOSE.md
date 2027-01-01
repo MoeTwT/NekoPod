@@ -1,6 +1,6 @@
 # Compose 项目
 
-0.5.0 的「项目」直接调用同一台 NAS 上的 NekoPod 原生 Podman。使用 compose-go 解析文件，在服务端将受支持的字段转换成逐项验证的 Podman 参数。无需安装 Docker、外部 Compose 命令或向网络开放引擎接口。旧版只更新 SPK 后还需要更新本机管理服务。
+0.5.1 的「项目」直接调用同一台 NAS 上的 NekoPod 原生 Podman。使用 compose-go 解析文件，在服务端将受支持的字段转换成逐项验证的 Podman 参数。无需安装 Docker、外部 Compose 命令或向网络开放引擎接口。旧版只更新 SPK 后还需要更新本机管理服务。
 
 ## 从草稿到运行
 
@@ -36,6 +36,8 @@ volumes:
 
 ## 当前支持范围
 
-支持 1–16 个服务、镜像、command、entrypoint、environment、.env 插值、仅 service_started 的 depends_on、restart、read_only、mem_limit、cpu_shares、cpuset，以及每服务一个固定 TCP 映射（宿主端口 1024–65535）。命名卷目标限 /data、/mnt、/opt、/config、/app、/srv、/var/lib 及其安全子路径。项目名以界面输入为准。
+支持 1–16 个服务、镜像、command、entrypoint、environment、.env 插值、仅 service_started 的 depends_on、restart、read_only、mem_limit、cpu_shares、cpuset，以及每服务最多 16 个固定 TCP 或 UDP 映射（宿主端口 1024–65535）。命名卷目标限 /data、/mnt、/opt、/config、/app、/srv、/var/lib 及其安全子路径。项目名以界面输入为准。
 
-暂不支持 build、设备、特权、宿主目录、外部资源、自定义网络、env_file、include、extends、服务健康依赖、UDP、多端口、Git 或 URL 导入。当前测试内核无法使用 cpus 和 pids_limit，校验会拒绝这两个限制。绑核只限制可使用的逻辑 CPU，权重只影响竞争时的分配。
+暂不支持 build、设备、特权、宿主目录、外部资源、自定义网络、env_file、include、extends、服务健康依赖、Git 或 URL 导入。仅在检测到对应 cgroup v1 控制器时允许 cpus 和 pids_limit，当前测试 NAS 无此能力。绑核只限制可使用的逻辑 CPU，权重只影响竞争时的分配。
+
+校验会检查项目内端口、已有引擎容器及本机 IPv4 套接字占用，部署前再次检查。不会开启监听或一直占用端口。实际启动时仍可能发生竞争，其他程序仅通过 NAT 配置的转发规则也可能无法提前识别。

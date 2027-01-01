@@ -34,13 +34,13 @@ func TestPlan(t *testing.T) {
 			t.Fatal(p)
 		}
 		q := p.Services[1].Request
-		if q.CPUSet != "0-1" || q.Memory != 64 || !q.Loopback || q.HostPort != 38080 || !q.Managed.Mounts[0].ReadOnly || q.Env[0] != "MESSAGE=welcome" || q.Command[2] != "echo $MESSAGE" {
+		if q.CPUSet != "0-1" || q.Memory != 64 || !q.Managed.Ports[0].Loopback || q.Managed.Ports[0].HostPort != 38080 || !q.Managed.Mounts[0].ReadOnly || q.Env[0] != "MESSAGE=welcome" || q.Command[2] != "echo $MESSAGE" {
 			t.Fatal(q)
 		}
 	}
 }
 func TestDenied(t *testing.T) {
-	for _, field := range []string{"build: .", "privileged: true", "env_file: /etc/passwd", "extends: {file: /tmp/a}", "volumes: ['/tmp:/data']", "network_mode: host", "devices: [/dev/null]", "cpus: 1", "pids_limit: 64", "cpuset: --privileged", "ports: ['1234:53/udp']", "depends_on: [api]", "volumes: [v:/etc]", "restart: '--privileged'", "image: a"} {
+	for _, field := range []string{"build: .", "privileged: true", "env_file: /etc/passwd", "extends: {file: /tmp/a}", "volumes: ['/tmp:/data']", "network_mode: host", "devices: [/dev/null]", "cpus: -1", "pids_limit: -1", "cpuset: --privileged", "ports: ['1234:53/sctp']", "depends_on: [api]", "volumes: [v:/etc]", "restart: '--privileged'", "image: a"} {
 		f := Files{YAML: "services:\n  api:\n    image: busybox\n    " + field + "\nvolumes:\n  v:"}
 		if _, e := Compile(context.Background(), "demo", testOwner, f); e == nil {
 			t.Error(field)
@@ -49,6 +49,29 @@ func TestDenied(t *testing.T) {
 	for _, extra := range []string{"include: [/tmp/file]", "volumes: {store: {external: true}}", "services: {}\n---\nservices: {}", "services: {api: {ports: ['127.0.0.1:38080:81']}}"} {
 		if _, e := Compile(context.Background(), "demo", testOwner, Files{YAML: strings.ReplaceAll(example, "${TAG}", "latest"), Override: extra}); e == nil {
 			t.Error(extra)
+		}
+	}
+}
+
+func TestMultiplePorts(t *testing.T) {
+	p, e := Compile(t.Context(), "dns", testOwner, Files{YAML: `services:
+  server:
+    image: busybox
+    cpus: 0.5
+    pids_limit: 128
+    ports: ["127.0.0.1:1053:53/tcp","127.0.0.1:1053:53/udp","8080:80"]`})
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := p.Services[0].Request
+	q.Image = strings.Repeat("a", 64)
+	a, e := q.Args()
+	if e != nil || q.CPUMilli != 500 || q.PidsLimit != 128 {
+		t.Fatal(e, q)
+	}
+	for _, address := range []string{"127.0.0.1:1053:53/tcp", "127.0.0.1:1053:53/udp", "0.0.0.0:8080:80/tcp"} {
+		if !strings.Contains(strings.Join(a, " "), address) {
+			t.Fatal(a)
 		}
 	}
 }

@@ -70,6 +70,9 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 	} else {
 		var args []string
 		args, e = q.Args()
+		if e == nil && q.Action == "create" {
+			e = engine.DetectLimits().Check(q)
+		}
 		if e == nil {
 			var extra []string
 			if (q.Action == "create" && q.Pod != "") || q.Action == "pod-rm" || q.Action == "pod-start" || q.Action == "pod-stop" {

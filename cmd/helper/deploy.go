@@ -14,6 +14,9 @@ import (
 var ownerID = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q projectRequest) error {
+	if e := preflight(o.r.Owner, s, p); e != nil {
+		return e
+	}
 	local := map[string]string{}
 	for _, i := range s.Images {
 		id := strings.TrimPrefix(i.Id, "sha256:")
@@ -25,20 +28,8 @@ func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q 
 			local[n] = id
 		}
 	}
+	pulled := false
 	for _, v := range p.Services {
-		for _, c := range s.Containers {
-			if c.Owner == o.r.Owner {
-				continue
-			}
-			if slices.Contains(c.Names, v.Request.Target) {
-				return fmt.Errorf("容器名冲突: %s", v.Name)
-			}
-			for _, port := range c.Ports {
-				if port.HostPort != 0 && port.HostPort == v.Request.HostPort {
-					return fmt.Errorf("端口 %d 已被其他容器占用", port.HostPort)
-				}
-			}
-		}
 		if q.Action == "project-rollback" {
 			if local[next.Images[v.Image]] == "" {
 				return fmt.Errorf("原镜像 %s 已移除，无法精确回退", v.Image)
@@ -54,6 +45,7 @@ func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q 
 			if e != nil {
 				return fmt.Errorf("拉取 %s 失败: %w", v.Image, e)
 			}
+			pulled = true
 			raw, _ := result.(string)
 			id = strings.TrimPrefix(raw, "sha256:")
 			if !ownerID.MatchString(id) {
@@ -61,6 +53,13 @@ func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q 
 			}
 		}
 		next.Images[v.Image] = id
+	}
+	if pulled {
+		fresh, e := o.snapshot()
+		if e != nil {
+			return e
+		}
+		return preflight(o.r.Owner, fresh, p)
 	}
 	return nil
 }
