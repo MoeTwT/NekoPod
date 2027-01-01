@@ -77,6 +77,13 @@ const catalog = ref(false),
 const browsing = computed(
   () => page.value === "Images" && catalog.value && store.data?.RegistrySearch,
 );
+const browser = ref<InstanceType<typeof Registry>>();
+async function browseSite(host: string, route: string) {
+  catalogProxy.value = route;
+  catalog.value = true;
+  await nextTick();
+  browser.value?.browse(host);
+}
 function localImages() {
   catalog.value = false;
   query.value = "";
@@ -406,6 +413,7 @@ async function submit() {
 </script>
 <template>
   <div class="shell" :class="theme" @keydown.esc="close">
+    <div id="dialogs"></div>
     <aside>
       <div class="brand">
         <img src="./logo.svg" alt="" /><strong>NekoPod</strong>
@@ -437,7 +445,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.4 · 预览版</small>
+        ><small>v0.6.5 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -476,6 +484,9 @@ async function submit() {
           v-if="page === 'Images' && store.data?.RegistryAuth"
           :proxy="catalogProxy"
           allow-pull
+          :allow-browse="store.data.PrivateCatalog"
+          @browse="browseSite"
+          @changed="browser?.updateHosts($event)"
           @visible="authOpen = $event"
           @pull="fromRegistry"
         />
@@ -493,7 +504,12 @@ async function submit() {
         :key="transferID"
         @local="localImages"
       />
-      <Registry v-if="browsing" v-model="catalogProxy" @pull="fromRegistry" />
+      <Registry
+        ref="browser"
+        v-if="browsing"
+        v-model="catalogProxy"
+        @pull="fromRegistry"
+      />
       <Grants v-else-if="page === 'mcp' && !store.error" />
       <Projects
         v-else-if="page === 'projects' && (editing || info?.Version?.Version)"
@@ -936,6 +952,7 @@ async function submit() {
             <RegistryAccounts
               v-if="store.data?.RegistryAuth"
               :image="f.Image"
+              @changed="browser?.updateHosts($event)"
               :proxy="f.Proxy"
               @connection="f.Proxy = $event" />
             <PullConnection v-model="f.Proxy"

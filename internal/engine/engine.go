@@ -305,6 +305,7 @@ type Network struct {
 
 type Snapshot struct {
 	RegistryAuth   bool
+	PrivateCatalog bool
 	RegistrySearch bool
 	Rebuild        bool
 	ShareMounts    bool
@@ -382,6 +383,7 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.Rebuild = true
 	s.RegistrySearch = true
 	s.RegistryAuth = true
+	s.PrivateCatalog = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true
 	s.Limits = DetectLimits()

@@ -16,6 +16,9 @@ textarea {
 body {
   overflow: hidden;
 }
+#dialogs {
+  display: contents;
+}
 .shell {
   --fg: #26374a;
   --muted: #67788c;
