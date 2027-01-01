@@ -15,10 +15,12 @@ import (
 
 	"github.com/MoeTwT/NekoPod/internal/compose"
 	"github.com/MoeTwT/NekoPod/internal/engine"
+	"github.com/MoeTwT/NekoPod/internal/proxy"
 )
 
 type projectRequest struct {
 	engine.Request
+	Change                 *proxy.Change
 	Files                  compose.Files
 	Revision, Confirm, Job string
 	Pull                   bool
@@ -109,6 +111,9 @@ func (l *lane) finish(j job, err error) {
 }
 func route(ctx context.Context, q projectRequest) (any, error) {
 	l := &native
+	if strings.HasPrefix(q.Action, "proxy-") {
+		return proxyAPI(ctx, q)
+	}
 	if !strings.HasPrefix(q.Action, "project-") {
 		switch q.Action {
 		case "activity":
@@ -119,6 +124,13 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 				return nil, errors.New("当前引擎有任务正在执行")
 			}
 			defer l.write.Unlock()
+		}
+		if q.Action == "pull" {
+			p, e := proxies.Read()
+			if e != nil {
+				return nil, e
+			}
+			return pull(ctx, local, p, q.Image, q.Proxy, "")
 		}
 		return local(ctx, q.Request)
 	}
@@ -239,8 +251,15 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	default:
 		return nil, engine.ErrInvalid
 	}
-	if _, e = engine.ProxyEnv(q.Proxy); e != nil {
-		return nil, e
+	var policy proxy.Policy
+	if q.Action == "project-deploy" {
+		policy, e = proxies.Read()
+		if e != nil {
+			return nil, e
+		}
+		if _, e = policy.Route(q.Proxy, "registry.invalid/example", q.Target); e != nil {
+			return nil, e
+		}
 	}
 	// The job outlives its CGI connection. Hand off a separate lifecycle read
 	// lock so package shutdown cannot interrupt the middle of a replacement.
@@ -257,17 +276,18 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 		defer l.write.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		op := operation{ctx: ctx, path: path, r: r, run: local}
+		op := operation{ctx: ctx, path: path, r: r, run: local, policy: policy}
 		l.finish(j, op.execute(q))
 	}()
 	return j, nil
 }
 
 type operation struct {
-	ctx  context.Context
-	path string
-	r    record
-	run  func(context.Context, engine.Request) (any, error)
+	policy proxy.Policy
+	ctx    context.Context
+	path   string
+	r      record
+	run    func(context.Context, engine.Request) (any, error)
 }
 
 func (o *operation) request(q engine.Request) (any, error) {

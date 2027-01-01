@@ -292,16 +292,17 @@ type Network struct {
 }
 
 type Snapshot struct {
-	Limits      Limits
-	Compose     bool
-	PodCreation bool
-	PodMembers  bool
-	Containers  []Container
-	Images      []Image
-	Volumes     []Volume
-	Networks    []Network
-	Pods        []Pod
-	Info        struct {
+	ProxyProfiles bool
+	Limits        Limits
+	Compose       bool
+	PodCreation   bool
+	PodMembers    bool
+	Containers    []Container
+	Images        []Image
+	Volumes       []Volume
+	Networks      []Network
+	Pods          []Pod
+	Info          struct {
 		Version struct{ Version string }
 		Host    struct {
 			Kernel, Arch, CgroupVersion, NetworkBackend string
@@ -343,6 +344,7 @@ func parseContainers(raw string) ([]Container, error) {
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.Compose = true
+	s.ProxyProfiles = true
 	s.Limits = DetectLimits()
 	s.PodCreation, s.PodMembers = true, true
 	queries := []struct {

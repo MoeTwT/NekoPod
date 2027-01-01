@@ -41,7 +41,7 @@ func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q 
 		}
 		id := local[v.Image]
 		if id == "" || q.Pull {
-			result, e := o.request(engine.Request{Action: "pull", Image: v.Image, Proxy: q.Proxy})
+			result, e := pull(o.ctx, o.run, o.policy, v.Image, q.Proxy, o.r.Name)
 			if e != nil {
 				return fmt.Errorf("拉取 %s 失败: %w", v.Image, e)
 			}

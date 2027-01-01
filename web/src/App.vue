@@ -33,8 +33,11 @@ import {
   ShieldAlert,
   TriangleAlert,
   Bot,
+  Cable,
 } from "@lucide/vue";
 import { useEngine, call, type Page, type Row } from "./store";
+import PullConnection from "./PullConnection.vue";
+import Proxies from "./Proxies.vue";
 import Grants from "./Grants.vue";
 const Projects = defineAsyncComponent(() => import("./Projects.vue"));
 const editing = ref(false),
@@ -48,9 +51,12 @@ const tabs = [
   ["Images", "镜像", Layers],
   ["Networks", "网络", Network],
   ["Volumes", "存储卷", HardDrive],
+  ["proxies", "代理", Cable],
   ["mcp", "AI 管理", Bot],
 ] as const;
-const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
+const page = ref<"proxies" | "projects" | Page | "overview" | "mcp">(
+    "overview",
+  ),
   query = ref(""),
   pending = ref(false),
   issue = ref(""),
@@ -103,7 +109,9 @@ const bytes = (n = 0) =>
     : (n / 2 ** 20).toFixed(1) + " MB";
 const rows = computed(() =>
   (
-    (page.value === "mcp" || page.value === "projects"
+    (page.value === "mcp" ||
+    page.value === "proxies" ||
+    page.value === "projects"
       ? []
       : page.value === "overview"
         ? containers.value
@@ -139,6 +147,7 @@ const label: Record<string, string> = {
 const add = computed(
   () =>
     ({
+      proxies: "",
       projects: "",
       overview: "create",
       Containers: "create",
@@ -179,6 +188,7 @@ onMounted(() => {
       !editing.value &&
       !modal.value
     ) {
+      if (store.data && ["proxies", "mcp"].includes(page.value)) return;
       if (["overview", "Containers", "projects"].includes(page.value))
         store.poll();
       else store.refresh();
@@ -288,7 +298,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.5.1 · 预览版</small>
+        ><small>v0.6.0 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -305,6 +315,10 @@ async function submit() {
         </button>
       </header>
       <Grants v-if="page === 'mcp' && !store.error" />
+      <Proxies
+        v-else-if="page === 'proxies' && (editing || !!store.data)"
+        @editing="editing = $event"
+      />
       <Projects
         v-else-if="page === 'projects' && (editing || info?.Version?.Version)"
         :owner="owner"
@@ -668,17 +682,8 @@ async function submit() {
                 v-model.trim="f.Image"
                 placeholder="docker.io/library/nginx:alpine"
             /></label>
-            <label
-              >本次拉取代理（可选）<input
-                v-model.trim="f.Proxy"
-                type="password"
-                autocomplete="off"
-                placeholder="http:// 或 socks5://"
-            /></label>
-            <button type="button" @click="f.Proxy = 'http://127.0.0.1:7890'">
-              使用 NekoClash 默认地址
-            </button></template
-          >
+            <PullConnection v-model="f.Proxy"
+          /></template>
           <template v-else-if="mode"
             ><label
               >名称<input
