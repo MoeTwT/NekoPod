@@ -212,9 +212,16 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 			m.Ports = append(m.Ports, engine.Binding{HostPort: h, Port: int(port.Target), Loopback: port.HostIP == "127.0.0.1", Protocol: port.Protocol})
 		}
 		for _, v := range s.Volumes {
+			if v.Type == "bind" {
+				if v.Volume != nil || v.Image != nil || v.Tmpfs != nil || v.Consistency != "" || v.Bind != nil && (v.Bind.SELinux != "" || v.Bind.Propagation != "" || v.Bind.Recursive != "") {
+					return fmt.Errorf("%s 不支持共享目录的重标记、传播或其他挂载选项", n)
+				}
+				q.Shares = append(q.Shares, engine.ShareMount{Source: v.Source, Target: v.Target, Writable: !v.ReadOnly})
+				continue
+			}
 			_, declared := p.Volumes[v.Source]
 			if v.Type != "volume" || !declared || v.Bind != nil || v.Volume != nil && (v.Volume.NoCopy || v.Volume.Subpath != "" || len(v.Volume.Labels) > 0) || v.Consistency != "" {
-				return fmt.Errorf("%s 仅支持已声明的项目命名卷，不能挂载宿主路径或设置卷选项", n)
+				return fmt.Errorf("%s 仅支持已声明的命名卷或已授权的共享目录", n)
 			}
 			vol := prefix + v.Source
 			if !slices.Contains(plan.Volumes, vol) {
@@ -225,6 +232,9 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 		q.Image = strings.Repeat("0", 64)
 		args, e := q.Args()
 		if e != nil {
+			if !errors.Is(e, engine.ErrInvalid) {
+				return fmt.Errorf("%s: %w", n, e)
+			}
 			return fmt.Errorf("%s 的 CPU 绑定、挂载目录、环境变量、重启策略或资源限制无效", n)
 		}
 		b, _ := json.Marshal(q)

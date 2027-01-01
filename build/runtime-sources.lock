@@ -1,0 +1,16 @@
+aardvark-dns v1.17.1 25b39bfad079a03862825b2f9db8b71b82fc80aad5552a9c76ea912edc9b889e https://codeload.github.com/containers/aardvark-dns/tar.gz/v1.17.1 LICENSE
+catatonit v0.2.1 771385049516fdd561fbb9164eddf376075c4c7de3900a8b18654660172748f1 https://codeload.github.com/openSUSE/catatonit/tar.gz/v0.2.1 COPYING
+common v0.62.2 9ac8c06ee79aacbf36a607c5224a851f570240c7d7b6097d53078d47e62558c1 https://codeload.github.com/containers/common/tar.gz/v0.62.2 LICENSE
+conmon v2.2.1 814fb5979a3a4b8576b1f901e606b482bebb41cb7e57926e6d5765ee786b96d3 https://codeload.github.com/containers/conmon/tar.gz/v2.2.1 LICENSE
+crun 1.28 90284c7f097f8ee72a6447978c263e1b1355727c2f2ca0ac667e6d57788f46f5 https://codeload.github.com/containers/crun/tar.gz/1.28 COPYING,COPYING.libcrun
+fuse-overlayfs v1.16 45968517603389ead067222d234bc8d8ed33e4b4f8ba16216bdd3e6aedcccea9 https://codeload.github.com/containers/fuse-overlayfs/tar.gz/v1.16 COPYING
+image-spec 26647a49f642c7d22a1cd3aa0a48e4650a542269 8668357de6a1162220b2d1fb654a4182a55844b90ad2774c3b99640eec7e2f54 https://codeload.github.com/opencontainers/image-spec/tar.gz/26647a49f642c7d22a1cd3aa0a48e4650a542269 LICENSE
+libfuse fuse-3.18.2 55a97cfd8661a9b42ff0123b44af52cac49feaec36987f4d968c046f93b42e1d https://codeload.github.com/libfuse/libfuse/tar.gz/fuse-3.18.2 LICENSE
+libocispec 8034d0ecd27f646ba3ffae5ff24db234ce062825 3e9170e54ddf487dc087ff1b88d0722e134a206cf36bba87cc946819ccf036ab https://codeload.github.com/containers/libocispec/tar.gz/8034d0ecd27f646ba3ffae5ff24db234ce062825 COPYING
+netavark v1.17.2 284faa7cc525b869cbac4053e0a4127ac743ca7da1457c49fffb35558ea9c78d https://codeload.github.com/containers/netavark/tar.gz/v1.17.2 LICENSE
+passt 2026_06_11.a9c61ff 0454f7bdd55ff560475dc68ace517075786eb35bb18423280971d61ed3223b84 https://passt.top/passt/snapshot/passt-2026_06_11.a9c61ff.tar.gz LICENSES
+podman v5.8.11 2d366d599ef0577f5485265983dbb26e824813c40948d1d102dabd860b438006 https://codeload.github.com/containers/podman/tar.gz/v5.8.11 LICENSE
+podman-static v5.8.11 48bd8e5793dcfe0e6ad27a526fea05ac2e7b9d7feaf516eb33f69b377e7d50ab https://codeload.github.com/mgoltzsche/podman-static/tar.gz/v5.8.11 LICENSE
+runc v1.4.3 e0a89f9e883ce93e740d14bb105b25c665f7d7beade4cfd0714fcafb38855d35 https://codeload.github.com/opencontainers/runc/tar.gz/v1.4.3 LICENSE,NOTICE
+runtime-spec d64c1d945da7cf6970061c7c9ff4391fafdf2a15 1698ebaa7ff07f8409c084fe9539d0391820e71b7a6e6d877aa1ce8b383a4b50 https://codeload.github.com/opencontainers/runtime-spec/tar.gz/d64c1d945da7cf6970061c7c9ff4391fafdf2a15 LICENSE
+iptables 1.8.3 a23cac034181206b4545f4e7e730e76e08b5f3dd78771ba9645a6756de9cdd80 https://www.netfilter.org/projects/iptables/files/iptables-1.8.3.tar.bz2 COPYING

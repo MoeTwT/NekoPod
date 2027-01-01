@@ -19,7 +19,8 @@ import {
   RefreshCw,
   Trash2,
 } from "@lucide/vue";
-import { call, useEngine, type Row } from "./store";
+import { call, useEngine, type Row, type ShareMount } from "./store";
+import ShareFolders from "./ShareFolders.vue";
 import PullConnection from "./PullConnection.vue";
 import ComposeEditor from "./ComposeEditor.vue";
 type Project = {
@@ -45,6 +46,7 @@ type Preview = {
   PidsLimit: number;
   Memory: number;
   Mounts?: string[];
+  Shares?: ShareMount[];
 };
 type Job = {
   Name: string;
@@ -89,6 +91,13 @@ const name = ref(""),
   files = ref<Files>({ YAML: "", Override: "", EnvFile: "" }),
   original = ref<Files>(),
   plan = ref<Preview[]>();
+const writeConfirmed = ref(false);
+const hasWrites = computed(() =>
+  plan.value?.some((s) => s.Shares?.some((m) => m.Writable)),
+);
+watch(plan, () => {
+  writeConfirmed.value = false;
+});
 const action = ref(""),
   confirm = ref(""),
   proxy = ref(""),
@@ -120,8 +129,10 @@ const warnings: Record<string, string> = {
   down: "移除容器、独立网络和部署记录。保留草稿和命名卷。",
   delete:
     "移除容器、网络和项目文件，保留命名卷。重建同名项目不会自动复用旧卷。",
-  purge: "永久删除项目文件、容器、网络和项目所属的命名卷。请先备份数据。",
-  rollback: "用上次部署的配置和镜像重建容器，覆盖草稿。卷内数据不会回退。",
+  purge:
+    "永久删除项目文件、容器、网络和项目所属的命名卷。共享目录中的文件会保留。请先备份数据。",
+  rollback:
+    "用上次部署的配置和镜像重建容器，覆盖草稿。命名卷和共享目录的数据不会回退。",
 };
 const destructive = computed(() =>
   ["down", "delete", "purge"].includes(action.value),
@@ -135,7 +146,7 @@ let timer = 0,
   live = true,
   loading = false;
 async function load() {
-  if (loading || !live || !store.data?.Compose || !store.data.Limits) return;
+  if (loading || !live || !store.data?.Compose) return;
   loading = true;
   try {
     const r = await api("list");
@@ -251,8 +262,26 @@ async function validate() {
     Target: name.value,
     Files: files.value,
   });
+  // Version 0.5.0 returned one TCP binding directly on each service.
   if (contents === JSON.stringify([name.value, files.value]))
-    plan.value = preview;
+    plan.value = preview.map(
+      (
+        s: Preview & { HostPort?: number; Port?: number; Loopback?: boolean },
+      ) =>
+        s.HostPort && !s.Ports
+          ? {
+              ...s,
+              Ports: [
+                {
+                  HostPort: s.HostPort,
+                  Port: s.Port,
+                  Loopback: s.Loopback,
+                  Protocol: "tcp",
+                },
+              ],
+            }
+          : s,
+    );
 }
 function ask(a: string) {
   clear();
@@ -261,6 +290,8 @@ function ask(a: string) {
 }
 function submit(a: string) {
   perform(async () => {
+    if (a === "deploy" && hasWrites.value && !writeConfirmed.value)
+      throw Error("请确认共享目录的写入权限");
     if (a === "deploy" && (!rev.value || dirty.value)) await save();
     if (a === "deploy" && (!plan.value || dirty.value))
       throw Error("配置已变化，请重新校验");
@@ -308,13 +339,14 @@ function download() {
 }
 </script>
 <template>
-  <div
-    v-if="(!store.data?.Compose || !store.data.Limits) && !edit"
-    class="notice"
-  >
-    请将 NekoPod 本机管理服务更新到 0.5.1 或更高版本，以启用新版项目管理。
+  <div v-if="!store.data?.Compose && !edit" class="notice">
+    当前本机管理服务不支持 Compose，请同步更新服务。
   </div>
   <section v-else class="projects">
+    <p v-if="!store.data?.Limits && !edit" class="notice">
+      兼容模式下，每个服务仅支持一个 TCP 端口。更新本机管理服务后可使用多端口和
+      UDP。
+    </p>
     <div v-if="!edit" class="tools">
       <button
         v-if="current"
@@ -530,6 +562,10 @@ function download() {
               <Download />
             </button>
           </div>
+          <ShareFolders
+            v-if="store.data?.ShareMounts && file !== 'EnvFile'"
+            compose
+          />
           <ComposeEditor
             :inert="working"
             :key="file + serial + diff"
@@ -556,7 +592,17 @@ function download() {
               <span v-if="s.CPUMilli"> · {{ s.CPUMilli / 1000 }} 核</span>
               <span v-if="s.PidsLimit"> · 最多 {{ s.PidsLimit }} 个进程</span>
               <span v-if="s.Mounts?.length"> · {{ s.Mounts.join("、") }}</span>
+              <div v-for="m in s.Shares" :key="m.Target">
+                {{ m.Source }} → {{ m.Target }} ·
+                {{ m.Writable ? "读写" : "只读" }}
+              </div>
             </div>
+            <label v-if="hasWrites" class="notice check"
+              ><input
+                type="checkbox"
+                v-model="writeConfirmed"
+              />允许以上读写挂载的服务修改和删除对应的 NAS 文件</label
+            >
             <p
               v-if="plan.some((s) => s.Ports?.some((p) => !p.Loopback))"
               class="notice"
@@ -569,7 +615,7 @@ function download() {
               ><PullConnection v-model="proxy" />
             </div>
             <small v-if="original"
-              >部署将重建容器，未写入命名卷的数据会丢失。请先备份。</small
+              >部署将重建容器，仅保存在容器可写层的数据会丢失。请先备份。</small
             >
           </div>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -587,7 +633,7 @@ function download() {
           ><button
             v-if="plan"
             type="button"
-            :disabled="working"
+            :disabled="working || (hasWrites && !writeConfirmed)"
             class="primary"
             @click="submit('deploy')"
           >

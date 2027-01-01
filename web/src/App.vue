@@ -35,7 +35,8 @@ import {
   Bot,
   Cable,
 } from "@lucide/vue";
-import { useEngine, call, type Page, type Row } from "./store";
+import { useEngine, call, type Page, type Row, type ShareMount } from "./store";
+import ShareFolders from "./ShareFolders.vue";
 import PullConnection from "./PullConnection.vue";
 import Proxies from "./Proxies.vue";
 import Grants from "./Grants.vue";
@@ -86,6 +87,7 @@ const empty = () => ({
   Network: "nekopod",
   Pod: "",
   Volume: "",
+  Shares: [] as ShareMount[],
   Mount: "",
   ReadOnly: false,
   Port: 0,
@@ -234,12 +236,13 @@ async function submit() {
     const { args, env, Pod, ...body } = f.value;
     const member = modal.value === "create" && Pod;
     const podOptions = member ? { Pod, Network: "", Port: 0, HostPort: 0 } : {};
-    const { CPUMilli, PidsLimit, CPUSet, ...common } = body;
+    const { CPUMilli, PidsLimit, CPUSet, Shares, ...common } = body;
     const res = await call({
       Action: modal.value,
       ...(mode.value
         ? {
             ...common,
+            ...(modal.value === "create" && Shares.length ? { Shares } : {}),
             ...(CPUSet ? { CPUSet } : {}),
             ...(store.data?.Limits?.Quota ? { CPUMilli } : {}),
             ...(store.data?.Limits?.Pids ? { PidsLimit } : {}),
@@ -298,7 +301,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.0 · 预览版</small>
+        ><small>v0.6.1 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -771,8 +774,9 @@ async function submit() {
               >
             </template>
             <template v-if="modal === 'create'">
+              <ShareFolders v-if="store.data?.ShareMounts" v-model="f.Shares" />
               <details>
-                <summary>资源、挂载与启动参数</summary>
+                <summary>资源、命名卷与启动参数</summary>
                 <div class="pair">
                   <label v-if="store.data?.Limits?.Quota"
                     >CPU 上限（1000 = 1 核）

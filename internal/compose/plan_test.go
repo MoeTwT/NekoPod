@@ -75,3 +75,34 @@ func TestMultiplePorts(t *testing.T) {
 		}
 	}
 }
+
+func TestSharePlan(t *testing.T) {
+	f := Files{YAML: `services:
+  app:
+    image: busybox
+    volumes:
+      - "/volume1/media:/mnt/input:ro"
+      - type: bind
+        source: /volume2/output
+        target: /data
+        bind:
+          create_host_path: false
+      - "cache:/config"
+volumes:
+  cache:
+`}
+	p, e := Compile(t.Context(), "demo", testOwner, f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	mounts := p.Services[0].Request.Shares
+	if len(p.Volumes) != 1 || !strings.HasSuffix(p.Volumes[0], "-cache") || len(mounts) != 2 || mounts[0].Writable || !mounts[1].Writable {
+		t.Fatal(p, mounts)
+	}
+	for _, bad := range []string{"/etc:/mnt/input:ro", "/volume1/media:/config/overlap:ro", "/volume1/media:/mnt/input:Z", "/volume1/@appdata:/mnt/input:ro", "./dir:/mnt/input"} {
+		f2 := Files{YAML: strings.Replace(f.YAML, "/volume1/media:/mnt/input:ro", bad, 1)}
+		if _, e := Compile(t.Context(), "demo", testOwner, f2); e == nil {
+			t.Fatal(bad)
+		}
+	}
+}

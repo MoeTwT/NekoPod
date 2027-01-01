@@ -23,6 +23,7 @@ const Socket = "/run/nekopod/control.sock"
 const MaxBody = 256 << 10
 
 type Request struct {
+	Shares                                                    []ShareMount `json:",omitempty"`
 	CPUMilli, PidsLimit                                       int
 	Managed                                                   *Managed `json:",omitempty"`
 	CPUSet                                                    string
@@ -219,6 +220,10 @@ func (q Request) Args() ([]string, error) {
 			}
 			a = append(a, "-v", v)
 		}
+		a, err := q.shareArgs(a)
+		if err != nil {
+			return nil, err
+		}
 		for _, v := range q.Env {
 			if !env.MatchString(v) {
 				return nil, ErrInvalid
@@ -292,6 +297,7 @@ type Network struct {
 }
 
 type Snapshot struct {
+	ShareMounts   bool
 	ProxyProfiles bool
 	Limits        Limits
 	Compose       bool
@@ -344,6 +350,7 @@ func parseContainers(raw string) ([]Container, error) {
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.Compose = true
+	s.ShareMounts = true
 	s.ProxyProfiles = true
 	s.Limits = DetectLimits()
 	s.PodCreation, s.PodMembers = true, true

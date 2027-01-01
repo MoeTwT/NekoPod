@@ -1,6 +1,7 @@
 import { packageRequest } from "./session";
 import { defineStore } from "pinia";
 import { ref } from "vue";
+export type ShareMount = { Source: string; Target: string; Writable: boolean };
 export type Row = {
   Id: string;
   Name: string;
@@ -29,6 +30,7 @@ export type Page = "Containers" | "Images" | "Volumes" | "Networks" | "Pods";
 type Snapshot = Record<Page, Row[]> & {
   Compose?: boolean;
   ProxyProfiles?: boolean;
+  ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
   PodCreation: boolean;
   PodMembers: boolean;
