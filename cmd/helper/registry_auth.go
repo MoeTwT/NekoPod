@@ -41,7 +41,7 @@ func registryChange(ctx context.Context, q projectRequest) (v registry.View, err
 	if e != nil {
 		return v, e
 	}
-	if e = registry.Verify(ctx, policy, q.Proxy, q.Registry, *q.Login); e != nil {
+	if e = accounts.Verify(ctx, policy, q.Proxy, q.Registry, *q.Login); e != nil {
 		return v, e
 	}
 	return accounts.Update(q.Revision, q.Registry, q.Login)
@@ -60,5 +60,42 @@ func pullImage(ctx context.Context, q engine.Request, args []string) (string, er
 	if l == nil {
 		l = &registry.Login{}
 	}
-	return engine.RunRegistry(ctx, extra, args, site, l.Username, l.Password)
+	dir, e := accounts.CertDir(site)
+	if e != nil {
+		return "", e
+	}
+	return engine.RunRegistry(ctx, extra, args, site, l.Username, l.Password, dir)
+}
+
+// Trust changes use the same write lock as login, Podman pulls and Compose.
+func registryCA(ctx context.Context, q projectRequest) (v any, err error) {
+	switch q.Action {
+	case "registry-ca-list":
+		return accounts.ListCAs()
+	case "registry-ca-preview":
+		return registry.PreviewCA(q.Registry, q.CertificatePEM)
+	}
+	if !registry.ValidHost(q.Registry) {
+		return nil, engine.ErrInvalid
+	}
+	defer func() { engine.Audit(q.Action, "-", err == nil) }()
+	switch q.Action {
+	case "registry-ca-remove":
+		err = accounts.RemoveCA(q.Registry, q.Revision, q.Confirm)
+	case "registry-ca-save", "registry-ca-test":
+		p, e := proxies.Read()
+		if e != nil {
+			return nil, e
+		}
+		if q.Action == "registry-ca-test" {
+			return true, accounts.TestCA(ctx, p, q.Proxy, q.Registry, q.Revision)
+		}
+		err = accounts.SaveCA(ctx, p, q.Proxy, q.Registry, q.CertificatePEM, q.Revision, q.Confirm)
+	default:
+		return nil, engine.ErrInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	return accounts.ListCAs()
 }

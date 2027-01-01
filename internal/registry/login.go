@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-
 	"regexp"
 	"strings"
 	"time"
@@ -18,12 +17,12 @@ var noChallenge = errors.New("仓库未要求受支持的 HTTPS 认证，未保�
 
 // A public /v2/ returning 200 can make podman login appear successful even
 // when the registry has never checked the supplied credentials.
-func challenge(ctx context.Context, site, addr string) error {
-	client, e := registryClient(addr)
+func (ca *siteCA) challenge(ctx context.Context, addr string) error {
+	client, e := ca.client(addr)
 	if e != nil {
 		return e
 	}
-	host := registryHost(site)
+	host := registryHost(ca.Host)
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/v2/", nil)
 	if e != nil {
 		return engine.ErrInvalid
@@ -51,9 +50,13 @@ func checkChallenge(res *http.Response) error {
 	return noChallenge
 }
 
-func Verify(ctx context.Context, policy proxy.Policy, choice, site string, l Login) error {
+func (s *Accounts) Verify(ctx context.Context, policy proxy.Policy, choice, site string, l Login) error {
 	if !ValidHost(site) || !l.Valid() {
 		return engine.ErrInvalid
+	}
+	ca, e := s.caFor(site)
+	if e != nil {
+		return e
 	}
 	routes, e := policy.Route(choice, site+"/login", "")
 	if e != nil {
@@ -68,14 +71,14 @@ func Verify(ctx context.Context, policy proxy.Policy, choice, site string, l Log
 			timeout = 30 * time.Second
 		}
 		attempt, cancel := context.WithTimeout(ctx, timeout)
-		e = challenge(attempt, site, route.Address)
+		e = ca.challenge(attempt, route.Address)
 		if e == nil {
 			extra, err := engine.ProxyEnv(route.Address)
 			if err != nil {
 				cancel()
 				return err
 			}
-			_, e = engine.RunRegistry(attempt, extra, []string{"login", "--tls-verify=true", site}, site, l.Username, l.Password)
+			_, e = engine.RunRegistry(attempt, extra, []string{"login", "--tls-verify=true", site}, site, l.Username, l.Password, ca.dir)
 		}
 		cancel()
 		if e == nil {

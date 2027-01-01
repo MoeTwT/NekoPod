@@ -49,7 +49,7 @@ var ErrAuthFile = errors.New("无法建立仓库认证所需的内存文件")
 
 // RunRegistry is called only with server-validated login or pull arguments.
 // Do not return Podman login text or raw authenticated errors to the client.
-func RunRegistry(ctx context.Context, extra, args []string, host, user, secret string) (string, error) {
+func RunRegistry(ctx context.Context, extra, args []string, host, user, secret, certDir string) (string, error) {
 	if len(args) < 2 || (args[0] != "pull" && args[0] != "login") || (user == "") != (secret == "") {
 		return "", ErrInvalid
 	}
@@ -64,7 +64,11 @@ func RunRegistry(ctx context.Context, extra, args []string, host, user, secret s
 		return "", ErrAuthFile
 	}
 	defer f.Close()
-	argv := append([]string{args[0], "--authfile=/proc/self/fd/3"}, args[1:]...)
+	argv := []string{args[0], "--authfile=/proc/self/fd/3"}
+	if certDir != "" {
+		argv = append(argv, "--cert-dir="+certDir)
+	}
+	argv = append(argv, args[1:]...)
 	out, e := run(ctx, extra, f, argv...)
 	if ctx.Err() != nil {
 		return "", ctx.Err()

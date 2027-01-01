@@ -10,7 +10,9 @@ import {
   RefreshCw,
 } from "@lucide/vue";
 import PullConnection from "./PullConnection.vue";
-import { call } from "./store";
+import RegistryCertificates from "./RegistryCertificates.vue";
+import { call, useEngine } from "./store";
+const store = useEngine();
 
 type View = { Hosts: string[]; Revision: string };
 const props = defineProps<{
@@ -197,8 +199,14 @@ async function submit() {
       <form @submit.prevent="submit" autocomplete="off">
         <header>
           <h2>{{ title }}</h2>
-          <span class="grow"></span
-          ><button
+          <span class="grow"></span>
+          <RegistryCertificates
+            v-if="store.data?.RegistryCA"
+            :host="site"
+            :proxy="connection"
+            :disabled="busy"
+          />
+          <button
             type="button"
             title="关闭仓库登录"
             :disabled="busy"
@@ -285,7 +293,9 @@ async function submit() {
                 autocomplete="new-password"
             /></label>
             <PullConnection v-model="connection" label="登录连接" />
-            <small class="hint"
+            <small class="hint">
+              <template v-if="!store.data?.RegistryCA"
+                >自定义 CA 需要将本机管理服务更新到 0.6.6 或更高版本。</template
               >仅连接可信的 HTTPS
               仓库。建议使用只读令牌。验证通过后凭据会加密保存在
               NAS，供本机管理员拉取镜像和部署项目。</small
