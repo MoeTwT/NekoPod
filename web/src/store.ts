@@ -31,6 +31,7 @@ type Snapshot = Record<Page, Row[]> & {
   Compose?: boolean;
   ProxyProfiles?: boolean;
   Rebuild?: boolean;
+  RegistrySearch?: boolean;
   ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
   PodCreation: boolean;
@@ -63,8 +64,8 @@ export function checkAccess(status: number) {
       "无法验证 HTTPS 来源。请使用 DSM 直连 HTTPS 地址，或检查 NekoPod 的可信反向代理设置",
     );
 }
-export async function call(data: object) {
-  const r = await packageRequest("engine", data);
+export async function call(data: object, signal?: AbortSignal) {
+  const r = await packageRequest("engine", data, signal);
   checkAccess(r.status);
   if (r.status === 503)
     throw new Error("引擎服务未连接，请检查管理员初始化和服务状态");

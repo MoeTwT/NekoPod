@@ -22,6 +22,7 @@ func lifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 	lifecycleMu.Lock()
 	defer lifecycleMu.Unlock()
+	transfers.shutdown()
 	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
 	defer cancel()
 	stop := r.URL.Path == "/lifecycle/stop"

@@ -2,6 +2,7 @@
 import {
   defineAsyncComponent,
   computed,
+  watch,
   ref,
   onMounted,
   onUnmounted,
@@ -40,6 +41,8 @@ import { useEngine, call, type Page, type Row, type ShareMount } from "./store";
 import ShareFolders from "./ShareFolders.vue";
 import PullConnection from "./PullConnection.vue";
 import ProxyButton from "./ProxyButton.vue";
+import Registry from "./Registry.vue";
+import ImageTransfer from "./ImageTransfer.vue";
 import Grants from "./Grants.vue";
 const Projects = defineAsyncComponent(() => import("./Projects.vue"));
 const proxyOpen = ref(false);
@@ -65,6 +68,24 @@ const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
   target = ref(""),
   caption = ref(""),
   toast = ref("");
+const catalogProxy = ref("");
+const catalog = ref(false),
+  transferID = ref("");
+const browsing = computed(
+  () => page.value === "Images" && catalog.value && store.data?.RegistrySearch,
+);
+function localImages() {
+  catalog.value = false;
+  query.value = "";
+  store.refresh();
+}
+function fromRegistry(image: string) {
+  open("pull");
+  f.value.Image = image;
+}
+watch(browsing, (active) => {
+  if (!active) catalogProxy.value = "";
+});
 const theme = ref(localStorage.getItem("np-theme") || "system");
 function cycle() {
   theme.value =
@@ -191,6 +212,7 @@ onMounted(() => {
       !pending.value &&
       !editing.value &&
       !proxyOpen.value &&
+      !browsing.value &&
       !modal.value
     ) {
       if (store.data && page.value === "mcp") return;
@@ -234,6 +256,7 @@ async function open(a: string, r?: Row) {
       ? r.Name
       : r.Id
     : "";
+  if (a === "pull" && browsing.value) f.value.Proxy = catalogProxy.value;
   if (a === "network-create") f.value.Network = "";
   if (r && a === "create") {
     if (page.value === "Pods") f.value.Pod = r.Id;
@@ -328,6 +351,18 @@ async function submit() {
         KeepOld: keepOld.value,
       });
     } else {
+      if (modal.value === "pull" && store.data?.RegistrySearch) {
+        const transfer = await call({
+          Action: "image-pull",
+          Image: spec.Image,
+          Proxy: spec.Proxy,
+        });
+        transferID.value = transfer.ID;
+        query.value = "";
+        modal.value = "";
+        f.value = empty();
+        return;
+      }
       res = await call({
         Action: modal.value,
         ...(mode.value ? spec : { Target: target.value }),
@@ -378,6 +413,7 @@ async function submit() {
           :class="{ chosen: key === page }"
           @click="
             owner = '';
+            catalog = false;
             page = key;
             query = '';
           "
@@ -396,18 +432,43 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.2 · 预览版</small>
+        ><small>v0.6.3 · 预览版</small>
       </footer>
     </aside>
     <main>
       <header>
         <h1>{{ title }}</h1>
+        <div
+          v-if="page === 'Images' && store.data?.RegistrySearch"
+          class="image-switch"
+        >
+          <button
+            :aria-pressed="!catalog"
+            :class="{ chosen: !catalog }"
+            @click="localImages"
+          >
+            本地镜像
+          </button>
+          <button
+            :aria-pressed="catalog"
+            :class="{ chosen: catalog }"
+            @click="catalog = true"
+          >
+            镜像仓库
+          </button>
+        </div>
         <div class="grow"></div>
-        <small v-if="store.updated">更新于 {{ store.updated }}</small
-        ><button title="刷新" @click="store.refresh" :disabled="store.loading">
+        <small v-if="store.updated && !browsing"
+          >更新于 {{ store.updated }}</small
+        ><button
+          v-if="!browsing"
+          title="刷新"
+          @click="store.refresh"
+          :disabled="store.loading"
+        >
           <RefreshCw :class="{ spin: store.loading }" /></button
         ><ProxyButton
-          v-if="page === 'Images' && store.data?.ProxyProfiles"
+          v-if="page === 'Images' && !browsing && store.data?.ProxyProfiles"
           @visible="proxyOpen = $event"
         /><button v-if="store.data && add" class="primary" @click="open(add)">
           <component :is="add === 'pull' ? ArrowDownToLine : Plus" />{{
@@ -415,7 +476,13 @@ async function submit() {
           }}
         </button>
       </header>
-      <Grants v-if="page === 'mcp' && !store.error" />
+      <ImageTransfer
+        v-if="page === 'Images' && store.data?.RegistrySearch"
+        :key="transferID"
+        @local="localImages"
+      />
+      <Registry v-if="browsing" v-model="catalogProxy" @pull="fromRegistry" />
+      <Grants v-else-if="page === 'mcp' && !store.error" />
       <Projects
         v-else-if="page === 'projects' && (editing || info?.Version?.Version)"
         :owner="owner"
@@ -513,6 +580,10 @@ async function submit() {
         </div>
         <small v-if="page === 'Containers' && !store.data?.Rebuild"
           >编辑与重建需要更新 NekoPod 本机管理服务至 0.6.2 或更高版本。</small
+        >
+        <small v-if="page === 'Images' && !store.data?.RegistrySearch"
+          >镜像仓库搜索需要将本机管理服务更新到 0.6.3
+          或更高版本。仍可按完整地址拉取。</small
         >
         <div class="tools">
           <h2>

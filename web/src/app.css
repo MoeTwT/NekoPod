@@ -525,3 +525,31 @@ pre {
 .diff .pair span:first-child {
   color: var(--muted);
 }
+.image-switch {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--nav);
+  margin-left: 10px;
+}
+.image-switch button {
+  border: none;
+  padding: 5px 12px;
+  background: transparent;
+}
+.image-switch button.chosen {
+  background: var(--bg);
+  box-shadow: 0 1px 3px #10294720;
+}
+@media (max-width: 700px) {
+  main > header:has(.image-switch) h1 {
+    display: none;
+  }
+  .image-switch {
+    margin-left: 0;
+  }
+  .image-switch button {
+    padding: 5px 8px;
+  }
+}

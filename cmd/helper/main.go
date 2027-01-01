@@ -148,6 +148,7 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 		lifecycleMu.Lock()
+		transfers.shutdown()
 		lifecycleMu.Unlock()
 		close(stopped)
 	}()

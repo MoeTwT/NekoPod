@@ -4,7 +4,11 @@ type DSMWindow = Window & {
 
 // A DSM desktop session may require an additional CSRF token. Read the
 // current value only when sending a same-origin request to this package.
-export function packageRequest(view: "engine" | "grants", data: object) {
+export function packageRequest(
+  view: "engine" | "grants",
+  data: object,
+  signal?: AbortSignal,
+) {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-NekoPod": "1",
@@ -30,5 +34,6 @@ export function packageRequest(view: "engine" | "grants", data: object) {
     cache: "no-store",
     headers,
     body: JSON.stringify(data),
+    signal,
   });
 }
