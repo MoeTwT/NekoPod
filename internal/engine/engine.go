@@ -297,6 +297,7 @@ type Network struct {
 }
 
 type Snapshot struct {
+	Rebuild       bool
 	ShareMounts   bool
 	ProxyProfiles bool
 	Limits        Limits
@@ -350,6 +351,7 @@ func parseContainers(raw string) ([]Container, error) {
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.Compose = true
+	s.Rebuild = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true
 	s.Limits = DetectLimits()

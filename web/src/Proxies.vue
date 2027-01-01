@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, nextTick } from "vue";
 import {
   Plus,
   Cable,
@@ -36,6 +36,7 @@ const blank = (): Profile => ({
   Registries: [],
   Bypass: [],
 });
+const editor = ref<HTMLFormElement>();
 const data = ref<View>(),
   p = ref(blank()),
   dialog = ref(""),
@@ -90,6 +91,11 @@ function open(action: string, item?: Profile) {
   error.value = "";
   message.value = "";
   emit("editing", true);
+  nextTick(() =>
+    editor.value
+      ?.querySelector<HTMLInputElement>("input:not(:disabled)")
+      ?.focus(),
+  );
 }
 function close() {
   dialog.value = "";
@@ -139,8 +145,8 @@ function submit() {
       >
         <RefreshCw /></button
       ><button class="primary" :disabled="busy || !data" @click="open('new')">
-        <Plus />添加代理
-      </button>
+        <Plus />添加代理</button
+      ><slot />
     </div>
     <p v-if="message" class="result" role="status">{{ message }}</p>
     <p v-if="error && !dialog" class="error" role="alert">{{ error }}</p>
@@ -201,8 +207,12 @@ function submit() {
         Docker Hub。配置只用于拉取镜像，不会写入容器或更改 DSM 网络。
       </p>
     </details>
-    <div class="shade" v-if="dialog" @keydown.esc.stop="!busy && close()">
-      <form @submit.prevent="submit" autocomplete="off">
+    <div
+      class="shade"
+      v-if="dialog"
+      @keydown.esc.stop.prevent="!busy && close()"
+    >
+      <form ref="editor" @submit.prevent="submit" autocomplete="off">
         <header>
           <h2>
             {{
