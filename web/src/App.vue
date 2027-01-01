@@ -25,8 +25,10 @@ import {
   Server,
   ShieldAlert,
   TriangleAlert,
+  Bot,
 } from "@lucide/vue";
 import { useEngine, call, type Page, type Row } from "./store";
+import Grants from "./Grants.vue";
 const store = useEngine();
 const tabs = [
   ["overview", "概览", LayoutDashboard],
@@ -35,8 +37,9 @@ const tabs = [
   ["Images", "镜像", Layers],
   ["Networks", "网络", Network],
   ["Volumes", "存储卷", HardDrive],
+  ["mcp", "AI 管理", Bot],
 ] as const;
-const page = ref<Page | "overview">("overview"),
+const page = ref<Page | "overview" | "mcp">("overview"),
   query = ref(""),
   pending = ref(false),
   issue = ref(""),
@@ -85,8 +88,11 @@ const bytes = (n = 0) =>
     : (n / 2 ** 20).toFixed(1) + " MB";
 const rows = computed(() =>
   (
-    (page.value === "overview" ? containers.value : store.data?.[page.value]) ||
-    []
+    (page.value === "mcp"
+      ? []
+      : page.value === "overview"
+        ? containers.value
+        : store.data?.[page.value]) || []
   ).filter((r) =>
     [name(r), r.Id, r.Image, r.Status]
       .join(" ")
@@ -124,6 +130,7 @@ const add = computed(
       Pods: store.data?.PodCreation ? "pod-create" : "",
       Volumes: "volume-create",
       Networks: "network-create",
+      mcp: "",
     })[page.value],
 );
 const isContainer = computed(() =>
@@ -244,7 +251,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.3.0 · 预览版</small>
+        ><small>v0.3.1 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -260,7 +267,8 @@ async function submit() {
           }}
         </button>
       </header>
-      <section v-if="store.error" class="empty">
+      <Grants v-if="page === 'mcp' && !store.error" />
+      <section v-else-if="store.error" class="empty">
         <ShieldAlert />
         <h2>{{ store.error }}</h2>
         <button @click="store.refresh">重试</button>

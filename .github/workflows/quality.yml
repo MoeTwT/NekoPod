@@ -19,6 +19,16 @@ jobs:
       - run: |
           for f in runtime/{install,remove,prepare,nekopod,xtables} package/scripts/*; do sh -n "$f"; done
           for f in build.sh build/{compile.sh,xtables.sh,runtime.sh,podman} tests/package.sh; do bash -n "$f"; done
+  mcp:
+    runs-on: ubuntu-latest
+    defaults:
+      run: {working-directory: tools/mcp}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: tools/mcp/go.mod, cache-dependency-path: tools/mcp/go.sum}
+      - run: go mod verify && go vet ./... && go test -race ./... && go build ./...
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -30,7 +40,7 @@ jobs:
         with: {node-version: '24'}
       - run: npm ci --no-audit --no-fund && npm run build
   package:
-    needs: [go, web]
+    needs: [go, web, mcp]
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request'
     timeout-minutes: 30
