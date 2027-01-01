@@ -1,0 +1,44 @@
+name: Quality
+on:
+  push:
+    branches: [main, 'codex/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.26.x', cache: false}
+      - run: test -z "$(gofmt -l cmd internal)" && go vet ./... && go test -race ./...
+      - run: |
+          for f in runtime/{install,remove,prepare,nekopod,xtables} package/scripts/*; do sh -n "$f"; done
+          for f in build.sh build/{compile.sh,xtables.sh,runtime.sh,podman} tests/package.sh; do bash -n "$f"; done
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run: {working-directory: web}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --no-audit --no-fund && npm run build
+  package:
+    needs: [go, web]
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Install packaging dependencies
+        run: sudo apt-get update -qq && sudo apt-get install -y podman imagemagick
+      - run: ./build.sh && ./tests/package.sh

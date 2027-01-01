@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/MoeTwT/NekoPod/internal/engine"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/user"
+	"strconv"
+	"time"
+)
+
+var slots = make(chan struct{}, 3)
+
+func api(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/lifecycle/start" || r.URL.Path == "/lifecycle/stop" {
+		lifecycle(w, r)
+		return
+	}
+	lifecycleMu.RLock()
+	defer lifecycleMu.RUnlock()
+	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Path != "/" || r.Method != "POST" {
+		http.Error(w, "invalid", 400)
+		return
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		http.Error(w, "busy", 429)
+		return
+	}
+	var q engine.Request
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, engine.MaxBody))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid", 400)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 95*time.Second)
+	defer cancel()
+	var v any
+	var e error
+	if q.Action == "status" {
+		v, e = engine.Status(ctx)
+	} else {
+		var args []string
+		args, e = q.Args()
+		if e == nil {
+			var extra []string
+			if q.Action == "network-create" {
+				e = engine.CheckSubnet(ctx, q.Network)
+			}
+			if q.Action == "pull" {
+				extra, e = engine.ProxyEnv(q.Proxy)
+			}
+			if e == nil {
+				v, e = engine.Run(ctx, extra, args...)
+			}
+		}
+		engine.Audit(q.Action, q.Target, e == nil)
+	}
+	if e != nil {
+		code := 422
+		if errors.Is(e, engine.ErrInvalid) {
+			code = 400
+		}
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(map[string]string{"error": e.Error()})
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "subnet" {
+		p, e := engine.PickSubnet(os.Stdin)
+		if e != nil {
+			log.Fatal(e)
+		}
+		fmt.Println(p)
+		return
+	}
+	if os.Geteuid() != 0 {
+		log.Fatal("requires root")
+	}
+	g, e := user.LookupGroup("NekoPod")
+	if e != nil {
+		log.Fatal(e)
+	}
+	gid, e := strconv.Atoi(g.Gid)
+	if e != nil || gid <= 0 {
+		log.Fatal("invalid NekoPod group")
+	}
+	dir := "/run/nekopod"
+	if e = os.Chown(dir, 0, gid); e != nil {
+		log.Fatal(e)
+	}
+	if e = os.Chmod(dir, 0710); e != nil {
+		log.Fatal(e)
+	}
+	if e = os.Remove(engine.Socket); e != nil && !os.IsNotExist(e) {
+		log.Fatal(e)
+	}
+	ln, e := net.Listen("unix", engine.Socket)
+	if e != nil {
+		log.Fatal(e)
+	}
+	defer ln.Close()
+	if e = os.Chown(engine.Socket, 0, gid); e != nil {
+		log.Fatal(e)
+	}
+	if e = os.Chmod(engine.Socket, 0660); e != nil {
+		log.Fatal(e)
+	}
+	srv := http.Server{Handler: http.HandlerFunc(api), ReadTimeout: 8 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	log.Fatal(srv.Serve(ln))
+}

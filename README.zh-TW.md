@@ -1,0 +1,7 @@
+# NekoPod
+
+[简体中文](README.md) · [English](README.en.md)
+
+在群暉 DSM 桌面管理獨立的 Podman 容器。預覽版以 SA6400、DSM 7.3.2、x86_64 與 cgroup v1 為測試目標。支援映像檔下載、容器建立與啟停、記錄、網路及儲存卷。介面目前為簡體中文。
+
+首次安裝需由管理員核對並初始化本機服務。測試機核心缺少 seccomp 和 pids 控制器，請僅使用可信任的映像檔。Compose、AI 與 MCP 仍在規劃中。請參閱[安裝與移除](docs/INSTALL.md)、[建置方式](docs/BUILD.md)及[測試紀錄](docs/TESTING.md)。

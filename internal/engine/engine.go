@@ -1,0 +1,355 @@
+// Package engine defines the sole interface between the DSM app and root.
+package engine
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const Socket = "/run/nekopod/control.sock"
+const MaxBody = 32768
+
+type Request struct {
+	Action, Target, Image, Network, Proxy, Volume, Mount string
+	HostPort, Port, Memory, CPUShares                    int
+	Command, Env                                         []string
+	ReadOnly, Loopback                                   bool
+}
+
+var (
+	name       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
+	id         = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	image      = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+(:[a-zA-Z0-9_.-]+|@sha256:[a-f0-9]{64})?$`)
+	mount      = regexp.MustCompile(`^/(data|mnt|opt|config|app|srv|var/lib)(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$`)
+	env        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	subnet     = regexp.MustCompile(`^(?:local|unreachable|blackhole|prohibit|broadcast|throw)$`)
+	ErrInvalid = errors.New("invalid parameter or unsupported operation")
+)
+
+func PickSubnet(in io.Reader) (string, error) {
+	var used []netip.Prefix
+	s := bufio.NewScanner(in)
+	for s.Scan() {
+		fields := strings.Fields(s.Text())
+		if len(fields) == 0 || fields[0] == "default" {
+			continue
+		}
+		i := 0
+		if subnet.MatchString(fields[0]) {
+			i++
+		}
+		if len(fields) <= i {
+			return "", ErrInvalid
+		}
+		addr := fields[i]
+		if !strings.Contains(addr, "/") {
+			addr += "/32"
+		}
+		p, e := netip.ParsePrefix(addr)
+		if e != nil {
+			return "", fmt.Errorf("invalid route %s", addr)
+		}
+		used = append(used, p)
+	}
+	if s.Err() != nil {
+		return "", s.Err()
+	}
+	if len(used) == 0 {
+		return "", errors.New("no usable route table")
+	}
+candidates:
+	for n := 0; n < 256; n++ {
+		p := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte((207 + n) % 256), 81, 0}), 24)
+		for _, u := range used {
+			if p.Overlaps(u) {
+				continue candidates
+			}
+		}
+		return p.String(), nil
+	}
+	return "", errors.New("no unused subnet")
+}
+func ProxyEnv(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	u, e := url.Parse(raw)
+	if e != nil || u.Hostname() == "" || u.Port() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || len(raw) > 1024 {
+		return nil, ErrInvalid
+	}
+	port, e := strconv.ParseUint(u.Port(), 10, 16)
+	if e != nil || port == 0 {
+		return nil, ErrInvalid
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, ErrInvalid
+	}
+	return []string{"HTTPS_PROXY=" + raw, "HTTP_PROXY=" + raw}, nil
+}
+func (q Request) Args() ([]string, error) {
+	t := q.Target
+	switch q.Action {
+	case "start", "stop", "restart", "pause", "unpause", "rm", "rmi", "logs", "stats":
+		if !id.MatchString(t) {
+			return nil, ErrInvalid
+		}
+		if q.Action == "logs" {
+			return []string{"logs", "--tail", "250", t}, nil
+		}
+		if q.Action == "stats" {
+			return []string{"stats", "--no-stream", "--format", "json", t}, nil
+		}
+		return []string{q.Action, t}, nil
+	case "pull":
+		if len(q.Image) > 256 || !image.MatchString(q.Image) || !strings.ContainsAny(strings.Split(q.Image, "/")[0], ".:") {
+			return nil, ErrInvalid
+		}
+		if _, e := ProxyEnv(q.Proxy); e != nil {
+			return nil, e
+		}
+		return []string{"pull", "--quiet", "--retry=1", "--tls-verify=true", "docker://" + q.Image}, nil
+	case "network-create", "volume-create", "volume-rm", "pod-create", "pod-start", "pod-stop", "pod-rm", "network-rm":
+		if !name.MatchString(t) || t == "nekopod" {
+			return nil, ErrInvalid
+		}
+		if q.Action == "network-create" {
+			p, e := netip.ParsePrefix(q.Network)
+			if e != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || p.Bits() != 24 || p != p.Masked() {
+				return nil, ErrInvalid
+			}
+			return []string{"network", "create", "--subnet", p.String(), t}, nil
+		}
+		if q.Action == "pod-create" {
+			if _, e := os.Stat("/sys/fs/cgroup/pids"); e != nil {
+				return nil, errors.New("pids cgroup unavailable")
+			}
+			return []string{"pod", "create", "--name", t, "--infra=false", "--share="}, nil
+		}
+		return append(strings.Split(q.Action, "-"), t), nil
+	case "create":
+		if !name.MatchString(t) || !id.MatchString(q.Image) || !name.MatchString(q.Network) || q.Network == "private" || q.Network == "host" || q.Network == "ns" || q.Network == "slirp4netns" || q.Network == "pasta" {
+			return nil, ErrInvalid
+		}
+		a := []string{"run", "-d", "--pull=never", "--security-opt=no-new-privileges", "--http-proxy=false", "--name", t, "--network", q.Network}
+		if q.Port != 0 || q.HostPort != 0 {
+			if q.Network == "none" || q.Port < 1 || q.Port > 65535 || q.HostPort < 1024 || q.HostPort > 65535 {
+				return nil, ErrInvalid
+			}
+			addr := "127.0.0.1"
+			if !q.Loopback {
+				addr = "0.0.0.0"
+			}
+			a = append(a, "-p", fmt.Sprintf("%s:%d:%d/tcp", addr, q.HostPort, q.Port))
+		}
+		if q.Memory != 0 {
+			if q.Memory < 8 || q.Memory > 1048576 {
+				return nil, ErrInvalid
+			}
+			a = append(a, fmt.Sprintf("--memory=%dm", q.Memory))
+		}
+		if q.CPUShares != 0 {
+			if q.CPUShares < 2 || q.CPUShares > 262144 {
+				return nil, ErrInvalid
+			}
+			a = append(a, fmt.Sprintf("--cpu-shares=%d", q.CPUShares))
+		}
+		if q.Volume != "" || q.Mount != "" {
+			if !name.MatchString(q.Volume) || !mount.MatchString(q.Mount) {
+				return nil, ErrInvalid
+			}
+			v := q.Volume + ":" + q.Mount
+			if q.ReadOnly {
+				v += ":ro"
+			}
+			a = append(a, "-v", v)
+		}
+		for _, v := range q.Env {
+			if !env.MatchString(v) {
+				return nil, ErrInvalid
+			}
+			a = append(a, "--env", v)
+		}
+		return append(append(a, q.Image), q.Command...), nil
+	}
+	return nil, ErrInvalid
+}
+
+// Keep output bounded even when log lines are very long.
+type limitBuffer struct {
+	buffer bytes.Buffer
+	Max    int
+}
+
+func (b *limitBuffer) String() string { return b.buffer.String() }
+func (b *limitBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if left := b.Max - b.buffer.Len(); left > 0 {
+		b.buffer.Write(p[:min(left, n)])
+	}
+	return n, nil
+}
+func Run(ctx context.Context, extra []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "./nekopod", args...)
+	cmd.Env = append([]string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}, extra...)
+	out := &limitBuffer{Max: 4 << 20}
+	errout := &limitBuffer{Max: 8192}
+	cmd.Stdout = out
+	cmd.Stderr = errout
+	e := cmd.Run()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if e != nil {
+		if len(extra) > 0 {
+			return "", errors.New("proxy request failed; check the proxy and registry")
+		}
+		if msg := strings.TrimSpace(errout.String()); msg != "" {
+			return "", errors.New(msg)
+		}
+		return "", e
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+type Container struct {
+	Id, Image, State, Status, PodName string
+	Names, Networks                   []string
+	Ports                             []struct {
+		HostIP        string `json:"host_ip"`
+		HostPort      int    `json:"host_port"`
+		ContainerPort int    `json:"container_port"`
+		Protocol      string `json:"protocol"`
+	}
+}
+type Image struct {
+	Id               string
+	Names            []string
+	Size, Containers int64
+}
+type Volume struct{ Name, Driver string }
+type Network struct {
+	Name, Driver string
+	Subnets      []struct{ Subnet, Gateway string }
+}
+type Pod struct{ Id, Name, Status string }
+type Snapshot struct {
+	PodCreation bool
+	Containers  []Container
+	Images      []Image
+	Volumes     []Volume
+	Networks    []Network
+	Pods        []Pod
+	Info        struct {
+		Version struct{ Version string }
+		Host    struct {
+			Kernel, Arch, CgroupVersion, NetworkBackend string
+			MemTotal, MemFree                           uint64
+			Security                                    struct{ SeccompEnabled, ApparmorEnabled bool }
+		}
+		Store struct {
+			GraphDriverName                   string
+			GraphRootAllocated, GraphRootUsed uint64
+		}
+	}
+}
+
+func Status(ctx context.Context) (Snapshot, error) {
+	var s Snapshot
+	_, pidsErr := os.Stat("/sys/fs/cgroup/pids")
+	s.PodCreation = pidsErr == nil
+	queries := []struct {
+		cmd string
+		dst any
+	}{{"ps -a", &s.Containers}, {"images", &s.Images}, {"volume ls", &s.Volumes}, {"network ls", &s.Networks}, {"pod ps", &s.Pods}, {"info", &s.Info}}
+	var wg sync.WaitGroup
+	errs := make([]error, len(queries))
+	for i, q := range queries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			raw, e := Run(ctx, nil, append(strings.Fields(q.cmd), "--format", "json")...)
+			if e == nil {
+				e = json.Unmarshal([]byte(raw), q.dst)
+			}
+			if e != nil {
+				errs[i] = fmt.Errorf("%s: %w", q.cmd, e)
+			}
+		}()
+	}
+	wg.Wait()
+	return s, errors.Join(errs...)
+}
+func Audit(action, target string, ok bool) {
+	if !name.MatchString(target) {
+		target = "-"
+	}
+	if !name.MatchString(action) {
+		action = "-"
+	}
+	fmt.Fprintf(os.Stderr, "action=%s target=%s ok=%t\n", action, target, ok)
+}
+
+// CheckSubnet rejects conflicts with active DSM routes and inactive NekoPod networks.
+func CheckSubnet(ctx context.Context, requested string) error {
+	prefix, err := netip.ParsePrefix(requested)
+	if err != nil {
+		return err
+	}
+	routes, err := exec.CommandContext(ctx, "/usr/bin/ip", "-4", "route", "show").Output()
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(routes), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || f[0] == "default" {
+			continue
+		}
+		i := 0
+		if subnet.MatchString(f[0]) {
+			i++
+		}
+		if i >= len(f) {
+			return ErrInvalid
+		}
+		addr := f[i]
+		if !strings.Contains(addr, "/") {
+			addr += "/32"
+		}
+		route, e := netip.ParsePrefix(addr)
+		if e != nil || route.Overlaps(prefix) {
+			return errors.New("subnet conflicts with host routes")
+		}
+	}
+	raw, e := Run(ctx, nil, "network", "ls", "--format", "json")
+	if e != nil {
+		return e
+	}
+	var nets []Network
+	if e = json.Unmarshal([]byte(raw), &nets); e != nil {
+		return e
+	}
+	for _, n := range nets {
+		for _, s := range n.Subnets {
+			p, e := netip.ParsePrefix(s.Subnet)
+			if e != nil || p.Overlaps(prefix) {
+				return errors.New("subnet conflicts with a Podman network")
+			}
+		}
+	}
+	return nil
+}

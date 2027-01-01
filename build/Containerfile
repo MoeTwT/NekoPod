@@ -1,0 +1,3 @@
+FROM docker.io/library/golang@sha256:98a349c745bacbe5a9d82c4bdf1547eae9ce476a7e40a950b9b3fde86dc958f4
+ENV CGO_ENABLED=0 GOFLAGS="-trimpath -buildvcs=false"
+WORKDIR /src

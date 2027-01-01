@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+# Desktop processes with no_new_privs cannot initialize a rootless user namespace.
+if grep -Eq '^NoNewPrivs:[[:space:]]*1' /proc/self/status && command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+    exec systemd-run --user --working-directory="$PWD" --quiet --pipe --wait --collect podman "$@"
+fi
+exec podman "$@"

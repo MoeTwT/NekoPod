@@ -1,0 +1,13 @@
+/.work/
+/dist/
+/web/dist/
+node_modules/
+.env
+.env.*
+*.key
+*.pem
+*.spk
+*.log
+*.tgz
+*.tar.gz
+*.db*

@@ -1,0 +1,4 @@
+{"desktop-@BUILD@.js":{
+"MoeTwT.NekoPod.Application":{"type":"app","title":"NekoPod","version":"@BUILD@","icon":"images/icon_{0}.png","allUsers":false,"allowMultiInstance":false,"appWindow":"MoeTwT.NekoPod.Window","depend":["MoeTwT.NekoPod.Window"]},
+"MoeTwT.NekoPod.Window":{"type":"lib","title":"NekoPod","icon":"images/icon_{0}.png"}
+}}

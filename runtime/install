@@ -1,0 +1,46 @@
+#!/bin/sh
+# Run from the verified archive in a fresh root-owned 0700 directory.
+set -eu
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd "$(dirname "$0")"
+test "$(id -u)" = 0
+test "$(stat -c '%u:%a' .)" = 0:700
+id NekoPod >/dev/null
+volume=$(readlink -f /var/packages/NekoPod/target | cut -d/ -f2)
+echo "$volume" | grep -Eq '^volume[0-9]+$'
+base="/$volume/@NekoPod"
+unit=/etc/systemd/system/nekopod-helper.service
+for dst in "$unit" "$base" /usr/local/bin/nekopod; do
+ if [ -e "$dst" ] || [ -L "$dst" ]; then echo "Refusing to overwrite $dst" >&2; exit 1; fi
+done
+mkdir -m700 "$base"
+cp -R rt helper prepare nekopod nekopod.apparmor remove "$base/"
+chown -R root:root "$base"
+for so in /usr/lib/iptables/*.so; do
+ test -e "$base/rt/xtables/${so##*/}" || ln -s "$so" "$base/rt/xtables/"
+done
+"$base/prepare"
+mkdir -p /usr/local/bin
+ln -s "$base/nekopod" /usr/local/bin/nekopod
+cat > "$unit" <<UNIT
+[Unit]
+Description=NekoPod local engine helper
+After=local-fs.target
+RequiresMountsFor=/$volume
+[Service]
+Type=simple
+WorkingDirectory=$base
+ExecStartPre=$base/prepare
+ExecStart=$base/helper
+UMask=0077
+Restart=on-failure
+RestartSec=15
+KillMode=process
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 644 "$unit"
+systemctl daemon-reload
+systemctl enable nekopod-helper.service
+systemctl start nekopod-helper.service

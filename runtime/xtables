@@ -1,0 +1,3 @@
+#!/bin/sh
+# DSM's wrapper splits arguments containing spaces, including Netavark comments.
+exec /usr/bin/xtables-legacy-multi "${0##*/}" "$@"

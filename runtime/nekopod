@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+test "$(id -u)" = 0 || { echo 'Run with sudo' >&2; exit 1; }
+base=$(dirname "$(readlink -f "$0")")
+d="$base/data"
+r="$base/rt"
+export PATH="$r/usr/local/bin:$r/usr/local/lib/podman:/usr/sbin:/usr/bin:/sbin:/bin"
+export HOME="$d/home" TMPDIR="$d/tmp" XTABLES_LIBDIR="$r/xtables"
+export CONTAINERS_CONF="$d/containers.conf" CONTAINERS_STORAGE_CONF="$d/storage.conf"
+export CONTAINERS_REGISTRIES_CONF="$r/etc/containers/registries.conf"
+export PODMAN_IGNORE_CGROUPSV1_WARNING=1 REGISTRY_AUTH_FILE="$d/home/.config/containers/auth.json"
+unset CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST CONTAINERS_CONF_OVERRIDE
+exec "$r/usr/local/bin/podman" "$@"

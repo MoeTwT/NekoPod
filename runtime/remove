@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+base=$(dirname "$(readlink -f "$0")")
+test "$(id -u)" = 0
+echo "$base" | grep -Eq '^/volume[0-9]+/@NekoPod$'
+test "$(readlink /usr/local/bin/nekopod)" = "$base/nekopod"
+test -z "$("$base/nekopod" ps -q)" || { echo 'Stop NekoPod containers first' >&2; exit 1; }
+unit=/etc/systemd/system/nekopod-helper.service
+grep -Fxq "ExecStart=$base/helper" "$unit"
+systemctl disable --now nekopod-helper.service
+rm "$unit" /usr/local/bin/nekopod
+systemctl daemon-reload
+apparmor_parser -R "$base/nekopod.apparmor"
+echo "Service removed. Engine files, images and volumes retained in $base"

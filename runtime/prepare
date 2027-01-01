@@ -1,0 +1,72 @@
+#!/bin/sh
+# Called exclusively from a root-owned installation on a DSM volume.
+set -eu
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+base=$(dirname "$(readlink -f "$0")")
+cd "$base"
+test "$(id -u)" = 0
+test "$(stat -c '%u:%a' .)" = 0:700
+test "$(uname -m)" = x86_64
+test -d /sys/fs/cgroup/memory
+test ! -e /sys/fs/cgroup/cgroup.controllers
+test -e /usr/bin/xtables-legacy-multi
+test -e /usr/lib/libxtables.so.12
+iptables --version | grep -q '1.8.3'
+for module in overlay veth bridge br_netfilter xt_comment xt_mark iptable_nat; do
+ test -d "/sys/module/$module" || modprobe "$module"
+done
+grep -q 'overlay$' /proc/filesystems
+# Register only the NekoPod profile. Do not touch the vendor parser or profiles.
+apparmor_parser -r -T "$base/nekopod.apparmor"
+grep -q '^nekopod-container-v1 (enforce)$' /sys/kernel/security/apparmor/profiles
+d="$base/data"
+r="$base/rt"
+mkdir -p "$d/home/.config/containers" "$d/tmp" "$d/volumes" "$d/networks" /run/nekopod
+cp "$r/etc/containers/policy.json" "$d/home/.config/containers/policy.json"
+if [ ! -e "$d/subnet" ]; then
+ # A conflict is safer than guessing or altering host routes.
+ ip -4 route show > "$d/routes"
+ "$base/helper" subnet < "$d/routes" > "$d/subnet.new"
+ mv "$d/subnet.new" "$d/subnet"
+fi
+subnet=$(cat "$d/subnet")
+case "$subnet" in ''|*[!0-9./]*) exit 1;; esac
+cat > "$d/storage.conf" <<CONF
+[storage]
+driver="overlay"
+runroot="/run/nekopod/storage"
+graphroot="$d/storage"
+CONF
+seccomp="$r/etc/containers/seccomp.json"
+if ! grep -q '^Seccomp:' /proc/self/status; then
+ echo 'Warning: this kernel has no seccomp. Only use trusted images.' >&2
+ seccomp=unconfined
+fi
+cat > "$d/containers.conf" <<CONF
+[containers]
+apparmor_profile="nekopod-container-v1"
+seccomp_profile="$seccomp"
+cgroups="no-conmon"
+http_proxy=false
+log_driver="k8s-file"
+log_size_max=10485760
+pids_limit=0
+[engine]
+cgroup_manager="cgroupfs"
+events_logger="file"
+runtime="crun"
+conmon_path=["$r/usr/local/lib/podman/conmon"]
+helper_binaries_dir=["$r/usr/local/lib/podman"]
+tmp_dir="/run/nekopod/libpod"
+volume_path="$d/volumes"
+[engine.runtimes]
+crun=["$r/usr/local/bin/crun"]
+[network]
+network_backend="netavark"
+network_config_dir="$d/networks"
+firewall_driver="iptables"
+default_network="nekopod"
+default_subnet="$subnet"
+CONF
+"$base/nekopod" info >/dev/null
