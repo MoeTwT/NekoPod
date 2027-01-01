@@ -67,3 +67,45 @@ func TestLimit(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestPodCompatibility(t *testing.T) {
+	key := strings.Repeat("b", 64)
+	q := Request{Action: "pod-create", Target: "stack", Network: "nekopod", Port: 80, HostPort: 8181, Loopback: true}
+	a, e := q.Args()
+	if e != nil || !slices.Contains(a, "--share-parent=false") || !slices.Contains(a, "--infra=true") || !slices.Contains(a, "127.0.0.1:8181:80/tcp") || !slices.Contains(a, podLabel+"=1") {
+		t.Fatal(a, e)
+	}
+	member := Request{Action: "create", Target: "app", Image: strings.Repeat("a", 64), Pod: key, Memory: 64, CPUShares: 512}
+	a, e = member.Args()
+	if e != nil || !slices.Contains(a, "--pod") || !slices.Contains(a, key) || slices.Contains(a, "--network") || !slices.Contains(a, "--memory=64m") || !slices.Contains(a, "--cpu-shares=512") {
+		t.Fatal(a, e)
+	}
+	for _, bad := range []Request{
+		{Action: "pod-create", Target: "stack", Network: "host"},
+		{Action: "pod-create", Target: "stack", Network: "none", Port: 80, HostPort: 8181},
+		{Action: "pod-rm", Target: "--all"},
+		{Action: "create", Target: "app", Image: member.Image, Pod: "new:bad"},
+		{Action: "create", Target: "app", Image: member.Image, Pod: key, Network: "nekopod"},
+		{Action: "create", Target: "app", Image: member.Image, Pod: key, Port: 80, HostPort: 8181},
+	} {
+		if _, e = bad.Args(); e == nil {
+			t.Fatal(bad)
+		}
+	}
+	raw := `[{"Id":"POD","InfraId":"INFRA","Labels":{"io.nekopod.managed":"1","private":"hidden"},"Containers":[{"Id":"INFRA"},{"Id":"member"}]}]`
+	pods, e := parsePods(strings.NewReplacer("POD", key, "INFRA", member.Image).Replace(raw))
+	if e != nil || len(pods) != 1 || !pods[0].Managed || pods[0].Members != 1 {
+		t.Fatal(pods, e)
+	}
+	if checkPod(pods, key, "pod-rm") == nil || checkPod(pods, key, "create") != nil {
+		t.Fatal("member guard")
+	}
+	pods[0].Members = 0
+	if checkPod(pods, key, "pod-rm") != nil {
+		t.Fatal("empty pod")
+	}
+	pods[0].Managed = false
+	if checkPod(pods, key, "create") == nil {
+		t.Fatal("unmanaged pod")
+	}
+}

@@ -10,4 +10,13 @@
 
 ## 0.3.1-0003
 
-在上述 SA6400 升级后，用 Chromium 从 DSM「AI 管理」签发短期测试授权。官方 Go SDK stdio 客户端完成 initialize、tools/list 和 tools/call。仅提供 nekopod_status，得到 Podman 5.8.11 与计数。撤销后在同一进程再调用得到 401。测试授权及本地密钥已清除。未调用任何外部模型。
+在上述 RR 模拟 SA6400 升级后，用 Chromium 从 DSM「AI 管理」签发短期测试授权。官方 Go SDK stdio 客户端完成 initialize、tools/list 和 tools/call。仅提供 nekopod_status，得到 Podman 5.8.11 与计数。撤销后在同一进程再调用得到 401。测试授权及本地密钥已清除。未调用任何外部模型。
+
+## 0.3.2-0004
+
+2027-01-01，在 RR 引导的模拟 SA6400 环境验证。没有更换 DSM 内核、改动引导或重启机器。
+
+- 原命令即使附加 --share-parent=false，配合 --infra=false 仍然尝试创建缺失的 pids 控制组。恢复基础容器后，none 和独立网桥均可启动 Pod。
+- 在 Pod 内用本地探针启动 HTTP 服务，另一成员从回环地址读取到 nekopod-ok，组停启后再次读取成功。成员 cgroup 实测内存上限 67108864 字节、CPU 权重 512，AppArmor 为 enforce。
+- 从 0003 升级 SPK 和独立管理服务。通过真实 DSM HTTPS 页面创建 Pod、映射回环端口、加入两个容器并验证日志及成员数。宿主端口请求也返回 nekopod-ok。一次性任务成功退出后 Pod 显示 Degraded，首次界面测试误等 Running 超时。确认退出码为 0 后按真实状态完成后续测试。
+- 停启 NekoPod 套件，运行中的成员恢复，已退出成员保持停止。用界面停启组、有成员时检查删除按钮不可用，移除两个成员后删除空 Pod。未测试整机重启或虚拟机后端。

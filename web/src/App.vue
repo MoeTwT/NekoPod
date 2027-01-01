@@ -64,6 +64,7 @@ const empty = () => ({
   Memory: 0,
   CPUShares: 0,
   Network: "nekopod",
+  Pod: "",
   Volume: "",
   Mount: "",
   ReadOnly: false,
@@ -94,7 +95,7 @@ const rows = computed(() =>
         ? containers.value
         : store.data?.[page.value]) || []
   ).filter((r) =>
-    [name(r), r.Id, r.Image, r.Status]
+    [name(r), r.Id, r.Image, r.Status, r.PodName]
       .join(" ")
       .toLowerCase()
       .includes(query.value.trim().toLowerCase()),
@@ -114,7 +115,7 @@ const label: Record<string, string> = {
   create: "创建容器",
   "volume-create": "创建存储卷",
   "volume-rm": "删除存储卷",
-  "pod-create": "新建离线 Pod",
+  "pod-create": "创建 Pod",
   "pod-start": "启动 Pod",
   "pod-stop": "停止 Pod",
   "pod-rm": "删除 Pod",
@@ -127,7 +128,7 @@ const add = computed(
       overview: "create",
       Containers: "create",
       Images: "pull",
-      Pods: store.data?.PodCreation ? "pod-create" : "",
+      Pods: store.data?.PodMembers ? "pod-create" : "",
       Volumes: "volume-create",
       Networks: "network-create",
       mcp: "",
@@ -168,12 +169,15 @@ onUnmounted(() => {
 function open(a: string, r?: Row) {
   f.value = empty();
   target.value = r
-    ? a.startsWith("pod-") || a === "volume-rm" || a === "network-rm"
+    ? a === "volume-rm" || a === "network-rm"
       ? r.Name
       : r.Id
     : "";
   if (a === "network-create") f.value.Network = "";
-  if (r && a === "create") f.value.Image = r.Id;
+  if (r && a === "create") {
+    if (page.value === "Pods") f.value.Pod = r.Id;
+    else f.value.Image = r.Id;
+  }
   caption.value = r ? name(r) : "";
   modal.value = a;
   output.value = "";
@@ -193,12 +197,15 @@ async function submit() {
   pending.value = true;
   issue.value = "";
   try {
-    const { args, env, ...body } = f.value;
+    const { args, env, Pod, ...body } = f.value;
+    const member = modal.value === "create" && Pod;
+    const podOptions = member ? { Pod, Network: "", Port: 0, HostPort: 0 } : {};
     const res = await call({
       Action: modal.value,
       ...(mode.value
         ? {
             ...body,
+            ...podOptions,
             Env: env.split("\n").filter(Boolean),
             Command: args.split("\n").filter(Boolean),
           }
@@ -251,7 +258,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.3.1 · 预览版</small>
+        ><small>v0.3.2 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -313,8 +320,8 @@ async function submit() {
             <TriangleAlert />当前内核不支持 seccomp，仅运行可信镜像。
           </div>
         </template>
-        <div class="notice" v-if="page === 'Pods' && !store.data?.PodCreation">
-          <TriangleAlert />当前内核缺少 pids 控制器，无法创建 Pod。
+        <div class="notice" v-if="page === 'Pods' && !store.data?.PodMembers">
+          <TriangleAlert />请先升级 NekoPod 本机管理服务以启用 Pod。
         </div>
         <div class="tools">
           <h2>
@@ -353,7 +360,9 @@ async function submit() {
                         ? "关联容器"
                         : page === "Networks"
                           ? "子网"
-                          : "ID"
+                          : page === "Pods"
+                            ? "成员容器"
+                            : "ID"
                   }}
                 </th>
                 <th>操作</th>
@@ -364,7 +373,10 @@ async function submit() {
                 <td>
                   <b :title="name(r)">{{ name(r) }}</b><small v-if="r.Id">{{
                     r.Id.slice(0, 12)
-                  }}</small>
+                  }}</small
+                  ><small v-if="isContainer && r.PodName"
+                    >Pod · {{ r.PodName }}</small
+                  >
                 </td>
                 <td :title="r.Image">
                   {{
@@ -397,7 +409,9 @@ async function submit() {
                       ? r.Containers
                       : page === "Networks"
                         ? r.Subnets?.map((s) => s.Subnet).join(", ")
-                        : r.Id?.slice(0, 12) || "—"
+                        : page === "Pods"
+                          ? (r.Members ?? "—")
+                          : r.Id?.slice(0, 12) || "—"
                   }}</template>
                 </td>
                 <td>
@@ -461,13 +475,42 @@ async function submit() {
                         <Trash2 /></button
                     ></template>
                     <template v-else-if="page === 'Pods'"
-                      ><button title="启动" @click="open('pod-start', r)">
-                        <Play /></button
-                      ><button title="停止" @click="open('pod-stop', r)">
-                        <Square /></button
-                      ><button title="删除" @click="open('pod-rm', r)">
-                        <Trash2 /></button
-                    ></template>
+                      ><template v-if="r.Managed">
+                        <button title="添加容器" @click="open('create', r)">
+                          <Plus />
+                        </button>
+                        <button
+                          v-if="r.Status !== 'Running'"
+                          title="启动"
+                          @click="open('pod-start', r)"
+                        >
+                          <Play />
+                        </button>
+                        <button
+                          v-if="
+                            !['Created', 'Exited', 'Stopped'].includes(
+                              r.Status || '',
+                            )
+                          "
+                          title="停止"
+                          @click="open('pod-stop', r)"
+                        >
+                          <Square />
+                        </button>
+                        <button
+                          v-if="
+                            !r.Members &&
+                            ['Created', 'Exited', 'Stopped'].includes(
+                              r.Status || '',
+                            )
+                          "
+                          title="删除"
+                          @click="open('pod-rm', r)"
+                        >
+                          <Trash2 />
+                        </button> </template
+                      ><small v-else>仅查看</small></template
+                    >
                     <button
                       v-else-if="r.Name !== 'nekopod'"
                       title="删除"
@@ -566,6 +609,29 @@ async function submit() {
                   </option>
                 </select></label
               >
+              <label v-if="store.data?.Pods?.some((p) => p.Managed)"
+                >所属 Pod<select v-model="f.Pod">
+                  <option value="">独立容器</option>
+                  <option
+                    v-for="p in store.data?.Pods?.filter((p) => p.Managed)"
+                    :key="p.Id"
+                    :value="p.Id"
+                  >
+                    {{ p.Name }}
+                  </option>
+                </select></label
+              >
+              <small v-if="f.Pod"
+                >共享 Pod 的网络和端口。内存限制和 CPU 权重按容器生效。</small
+              >
+            </template>
+            <template
+              v-if="modal === 'pod-create' || (modal === 'create' && !f.Pod)"
+            >
+              <small v-if="modal === 'pod-create'"
+                >成员共享网络和端口，资源限制按容器设置。删除 Pod
+                前需先移除成员。</small
+              >
               <label
                 >网络<select v-model="f.Network">
                   <option value="none">无网络</option>
@@ -602,6 +668,8 @@ async function submit() {
                   将监听 NAS 所有 IPv4 地址。
                 </p></template
               >
+            </template>
+            <template v-if="modal === 'create'">
               <details>
                 <summary>资源、挂载与启动参数</summary>
                 <div class="pair">

@@ -8,6 +8,9 @@ export type Row = {
   State?: string;
   Status?: string;
   Driver?: string;
+  PodName?: string;
+  Managed?: boolean;
+  Members?: number;
   Size?: number;
   Containers?: number;
   Subnets?: { Subnet: string }[];
@@ -17,6 +20,7 @@ export type Row = {
 export type Page = "Containers" | "Images" | "Volumes" | "Networks" | "Pods";
 type Snapshot = Record<Page, Row[]> & {
   PodCreation: boolean;
+  PodMembers: boolean;
   Info: {
     Version: { Version: string };
     Host: {
