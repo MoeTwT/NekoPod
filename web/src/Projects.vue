@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "@lucide/vue";
 import { call, useEngine, type Row } from "./store";
+import PullConnection from "./PullConnection.vue";
 import ComposeEditor from "./ComposeEditor.vue";
 type Project = {
   Name: string;
@@ -565,13 +566,7 @@ function download() {
             <div class="actions options">
               <label class="check"
                 ><input type="checkbox" v-model="pull" />重新拉取镜像</label
-              ><input
-                type="password"
-                autocomplete="off"
-                v-model.trim="proxy"
-                placeholder="本次拉取代理（可选）"
-                aria-label="本次拉取代理"
-              />
+              ><PullConnection v-model="proxy" />
             </div>
             <small v-if="original"
               >部署将重建容器，未写入命名卷的数据会丢失。请先备份。</small

@@ -113,6 +113,7 @@ svg {
   flex-shrink: 0;
 }
 aside {
+  overflow-y: auto;
   width: 164px;
   background: var(--nav);
   border-right: 1px solid var(--line);
