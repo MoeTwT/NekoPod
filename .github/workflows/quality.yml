@@ -17,8 +17,8 @@ jobs:
         with: {go-version: '1.26.x', cache: false}
       - run: test -z "$(gofmt -l cmd internal)" && go vet ./... && go test -race ./...
       - run: |
-          for f in runtime/{install,remove,prepare,nekopod,xtables} package/scripts/* build/vm/{init,guest,nekopod,assemble}; do sh -n "$f"; done
-          for f in build.sh build/{compile.sh,xtables.sh,runtime.sh,enhanced.sh,podman} tests/{package,enhanced}.sh; do bash -n "$f"; done
+          for f in runtime/{install,remove,prepare,nekopod,xtables} package/scripts/*; do sh -n "$f"; done
+          for f in build.sh build/{compile.sh,xtables.sh,runtime.sh,podman} tests/package.sh; do bash -n "$f"; done
   mcp:
     runs-on: ubuntu-latest
     defaults:
@@ -49,7 +49,8 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: '24'}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: '1.26.x', cache: false}
       - name: Install packaging dependencies
-        run: sudo apt-get update -qq && sudo apt-get install -y podman imagemagick cpio
+        run: sudo apt-get update -qq && sudo apt-get install -y podman imagemagick
       - run: ./build.sh && ./tests/package.sh
-      - run: ./build/enhanced.sh && ./tests/enhanced.sh

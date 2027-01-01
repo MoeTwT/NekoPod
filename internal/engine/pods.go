@@ -15,15 +15,25 @@ func (q Request) networkArgs(a []string) ([]string, error) {
 		return nil, ErrInvalid
 	}
 	a = append(a, "--network", q.Network)
+	var ports []Binding
+	if q.Managed != nil {
+		ports = q.Managed.Ports
+	}
 	if q.Port != 0 || q.HostPort != 0 {
-		if q.Network == "none" || q.Port < 1 || q.Port > 65535 || q.HostPort < 1024 || q.HostPort > 65535 {
+		ports = append(ports, Binding{q.HostPort, q.Port, q.Loopback, "tcp"})
+	}
+	if len(ports) > 16 {
+		return nil, ErrInvalid
+	}
+	for _, p := range ports {
+		if q.Network == "none" || p.Port < 1 || p.Port > 65535 || p.HostPort < 1024 || p.HostPort > 65535 || (p.Protocol != "tcp" && p.Protocol != "udp") {
 			return nil, ErrInvalid
 		}
-		addr := "127.0.0.1"
-		if !q.Loopback {
-			addr = "0.0.0.0"
+		addr := "0.0.0.0"
+		if p.Loopback {
+			addr = "127.0.0.1"
 		}
-		a = append(a, "-p", fmt.Sprintf("%s:%d:%d/tcp", addr, q.HostPort, q.Port))
+		a = append(a, "-p", fmt.Sprintf("%s:%d:%d/%s", addr, p.HostPort, p.Port, p.Protocol))
 	}
 	return a, nil
 }

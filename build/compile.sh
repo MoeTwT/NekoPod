@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 mkdir -p dist .work
 source_dir=$(mktemp -d "$PWD/.work/source.XXXXXX")
 trap 'rm -rf "$source_dir"' EXIT
-cp -r go.mod cmd internal "$source_dir/"
+cp -r go.mod go.sum cmd internal "$source_dir/"
+go mod vendor -o "$source_dir/vendor"
 build/podman build --pull=missing -t localhost/nekopod-builder:go -f build/Containerfile build
 build/podman run --network none --rm -v "$source_dir:/src:ro,Z" -v "$PWD/dist:/out:Z" -v nekopod-gocache:/root/.cache/go localhost/nekopod-builder:go sh -ec '
  go test ./...

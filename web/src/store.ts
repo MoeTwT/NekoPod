@@ -4,6 +4,8 @@ import { ref } from "vue";
 export type Row = {
   Id: string;
   Name: string;
+  Owner?: string;
+  Service?: string;
   Names?: string[];
   Image?: string;
   State?: string;
@@ -16,16 +18,17 @@ export type Row = {
   Containers?: number;
   Subnets?: { Subnet: string }[];
   Networks?: string[];
-  Ports?: { host_ip: string; host_port: number; container_port: number }[];
+  Ports?: {
+    host_ip: string;
+    host_port: number;
+    container_port: number;
+    protocol?: string;
+  }[];
 };
 export type Page = "Containers" | "Images" | "Volumes" | "Networks" | "Pods";
 type Snapshot = Record<Page, Row[]> & {
-  VM?: {
-    Installed: boolean;
-    KVM: boolean;
-    FailedPorts?: number[];
-    Running: boolean;
-  };
+  Compose?: boolean;
+  Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
   PodCreation: boolean;
   PodMembers: boolean;
   Info: {
@@ -67,16 +70,21 @@ export async function call(data: object) {
   return res;
 }
 export const useEngine = defineStore("engine", () => {
-  const mode = ref<"native" | "enhanced">("native"),
-    data = ref<Snapshot>(),
+  const data = ref<Snapshot>(),
     error = ref(""),
     loading = ref(false),
     updated = ref("");
-  async function refresh() {
+  let lastFull = 0;
+  async function update(light: boolean) {
     if (loading.value) return;
     loading.value = true;
     try {
-      data.value = await call({ Mode: mode.value, Action: "status" });
+      if (light && data.value?.Limits && performance.now() - lastFull < 14500) {
+        data.value.Containers = await call({ Action: "activity" });
+      } else {
+        data.value = await call({ Action: "status" });
+        lastFull = performance.now();
+      }
       error.value = "";
       updated.value = new Date().toLocaleTimeString();
     } catch (e) {
@@ -86,13 +94,12 @@ export const useEngine = defineStore("engine", () => {
       loading.value = false;
     }
   }
-  async function select(next: "native" | "enhanced") {
-    if (loading.value || next === mode.value) return;
-    mode.value = next;
-    data.value = undefined;
-    error.value = "";
-    updated.value = "";
-    await refresh();
-  }
-  return { data, error, loading, updated, refresh, mode, select };
+  return {
+    data,
+    error,
+    loading,
+    updated,
+    refresh: () => update(false),
+    poll: () => update(true),
+  };
 });

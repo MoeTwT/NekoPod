@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from "vue";
+import {
+  defineAsyncComponent,
+  computed,
+  ref,
+  onMounted,
+  onUnmounted,
+} from "vue";
 import {
   Activity,
+  FolderKanban,
   Box,
   Boxes,
   Layers,
@@ -29,9 +36,13 @@ import {
 } from "@lucide/vue";
 import { useEngine, call, type Page, type Row } from "./store";
 import Grants from "./Grants.vue";
+const Projects = defineAsyncComponent(() => import("./Projects.vue"));
+const editing = ref(false),
+  owner = ref("");
 const store = useEngine();
 const tabs = [
   ["overview", "概览", LayoutDashboard],
+  ["projects", "项目", FolderKanban],
   ["Containers", "容器", Box],
   ["Pods", "Pod", Boxes],
   ["Images", "镜像", Layers],
@@ -39,7 +50,7 @@ const tabs = [
   ["Volumes", "存储卷", HardDrive],
   ["mcp", "AI 管理", Bot],
 ] as const;
-const page = ref<Page | "overview" | "mcp">("overview"),
+const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
   query = ref(""),
   pending = ref(false),
   issue = ref(""),
@@ -63,6 +74,7 @@ const empty = () => ({
   Image: "",
   Memory: 0,
   CPUShares: 0,
+  CPUSet: "",
   CPUMilli: 0,
   PidsLimit: 0,
   Network: "nekopod",
@@ -79,15 +91,6 @@ const empty = () => ({
 });
 const f = ref(empty());
 const title = computed(() => tabs.find((t) => t[0] === page.value)?.[1]);
-const enhanced = computed(() => store.mode === "enhanced");
-function switchMode(next: "native" | "enhanced") {
-  if (pending.value || store.loading || modal.value || store.mode === next)
-    return;
-  page.value = "overview";
-  query.value = "";
-  toast.value = "";
-  store.select(next);
-}
 const info = computed(() => store.data?.Info);
 const containers = computed(() => store.data?.Containers || []);
 const active = computed(
@@ -100,7 +103,7 @@ const bytes = (n = 0) =>
     : (n / 2 ** 20).toFixed(1) + " MB";
 const rows = computed(() =>
   (
-    (page.value === "mcp"
+    (page.value === "mcp" || page.value === "projects"
       ? []
       : page.value === "overview"
         ? containers.value
@@ -113,8 +116,6 @@ const rows = computed(() =>
   ),
 );
 const label: Record<string, string> = {
-  "vm-start": "启动增强引擎",
-  "vm-stop": "关闭增强引擎",
   start: "启动",
   stop: "停止",
   pause: "暂停",
@@ -138,6 +139,7 @@ const label: Record<string, string> = {
 const add = computed(
   () =>
     ({
+      projects: "",
       overview: "create",
       Containers: "create",
       Images: "pull",
@@ -170,8 +172,17 @@ onMounted(() => {
   store.refresh();
   window.addEventListener("message", visible);
   clock = window.setInterval(() => {
-    if (!document.hidden && shown && !pending.value && !modal.value)
-      store.refresh();
+    if (
+      !document.hidden &&
+      shown &&
+      !pending.value &&
+      !editing.value &&
+      !modal.value
+    ) {
+      if (["overview", "Containers", "projects"].includes(page.value))
+        store.poll();
+      else store.refresh();
+    }
   }, 3000);
 });
 onUnmounted(() => {
@@ -213,12 +224,15 @@ async function submit() {
     const { args, env, Pod, ...body } = f.value;
     const member = modal.value === "create" && Pod;
     const podOptions = member ? { Pod, Network: "", Port: 0, HostPort: 0 } : {};
+    const { CPUMilli, PidsLimit, CPUSet, ...common } = body;
     const res = await call({
-      Mode: store.mode,
       Action: modal.value,
       ...(mode.value
         ? {
-            ...body,
+            ...common,
+            ...(CPUSet ? { CPUSet } : {}),
+            ...(store.data?.Limits?.Quota ? { CPUMilli } : {}),
+            ...(store.data?.Limits?.Pids ? { PidsLimit } : {}),
             ...podOptions,
             Env: env.split("\n").filter(Boolean),
             Command: args.split("\n").filter(Boolean),
@@ -252,8 +266,10 @@ async function submit() {
         <button
           v-for="[key, text, icon] in tabs"
           :key="key"
+          :disabled="editing"
           :class="{ chosen: key === page }"
           @click="
+            owner = '';
             page = key;
             query = '';
           "
@@ -272,80 +288,33 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.4.2 · 预览版</small>
+        ><small>v0.5.1 · 预览版</small>
       </footer>
     </aside>
     <main>
       <header>
         <h1>{{ title }}</h1>
-        <div class="engine-switch" role="group" aria-label="运行模式">
-          <button
-            :aria-pressed="!enhanced"
-            :disabled="store.loading || pending"
-            @click="switchMode('native')"
-          >
-            原生模式
-          </button>
-          <button
-            :aria-pressed="enhanced"
-            :disabled="store.loading || pending"
-            @click="switchMode('enhanced')"
-          >
-            增强模式
-          </button>
-        </div>
         <div class="grow"></div>
         <small v-if="store.updated">更新于 {{ store.updated }}</small
         ><button title="刷新" @click="store.refresh" :disabled="store.loading">
           <RefreshCw :class="{ spin: store.loading }" /></button
-        ><button v-if="info && add" class="primary" @click="open(add)">
+        ><button v-if="store.data && add" class="primary" @click="open(add)">
           <component :is="add === 'pull' ? ArrowDownToLine : Plus" />{{
             label[add]
           }}
         </button>
       </header>
-      <template v-if="page === 'mcp' && !store.error"
-        ><p v-if="enhanced" class="notice">当前 MCP 授权仅提供原生引擎摘要。</p>
-        <Grants
-      /></template>
+      <Grants v-if="page === 'mcp' && !store.error" />
+      <Projects
+        v-else-if="page === 'projects' && (editing || info?.Version?.Version)"
+        :owner="owner"
+        @editing="editing = $event"
+        @logs="open('logs', $event)"
+      />
       <section v-else-if="store.error" class="empty">
         <ShieldAlert />
         <h2>{{ store.error }}</h2>
         <button @click="store.refresh">重试</button>
-      </section>
-      <section v-else-if="enhanced && store.data && !info" class="vm-intro">
-        <div class="vm-icon"><Server /></div>
-        <h2>增强引擎</h2>
-        <p>
-          通过 KVM 运行独立的 Linux 和 Podman，提供系统调用过滤、CPU
-          硬配额和进程数限制。
-        </p>
-        <dl>
-          <div>
-            <dt>虚拟 CPU</dt>
-            <dd>2 核</dd>
-          </div>
-          <div>
-            <dt>内存</dt>
-            <dd>1 GiB</dd>
-          </div>
-          <div>
-            <dt>独立数据盘</dt>
-            <dd>8 GiB</dd>
-          </div>
-        </dl>
-        <p v-if="!store.data.VM?.Installed" class="notice">
-          请按照安装说明部署配套的增强引擎包。
-        </p>
-        <p v-else-if="!store.data.VM.KVM" class="notice">
-          当前系统无法使用 KVM，请切回原生模式。
-        </p>
-        <button v-else class="primary" @click="open('vm-start')">
-          <Play />启动增强引擎
-        </button>
-        <small
-          >磁盘按需占用空间。两个引擎的数据互相独立，切换视图不会停止容器。</small
-        >
       </section>
       <section v-else-if="!info" class="empty">
         <RefreshCw class="spin" />正在读取引擎状态…
@@ -354,16 +323,11 @@ async function submit() {
         <template v-if="page === 'overview'">
           <div class="engine">
             <Server /><b>Podman {{ info.Version.Version }}</b
-            ><span class="status running">运行中</span
-            ><span v-if="enhanced" class="status running">KVM · seccomp</span
-            ><span class="grow"></span
+            ><span class="status running">运行中</span><span class="grow"></span
             ><small
               >{{ info.Host.Arch }} · Linux {{ info.Host.Kernel }} · cgroup
               {{ info.Host.CgroupVersion }}</small
             >
-            <button v-if="enhanced" @click="open('vm-stop')">
-              <Square />关闭增强引擎
-            </button>
           </div>
           <div class="metrics">
             <button @click="page = 'Containers'">
@@ -388,17 +352,53 @@ async function submit() {
               />
             </div>
           </div>
+          <details class="caps" v-if="store.data?.Limits">
+            <summary>原生内核能力</summary>
+            <dl>
+              <div
+                v-for="[key, value] in [
+                  [
+                    '系统调用过滤 (seccomp)',
+                    info.Host.Security.SeccompEnabled ? '已启用' : '未启用',
+                  ],
+                  [
+                    'AppArmor',
+                    info.Host.Security.ApparmorEnabled ? '已启用' : '未启用',
+                  ],
+                  ['可绑定的 CPU', store.data.Limits.CPUs || '不可用'],
+                  ['CPU 时间配额', store.data.Limits.Quota ? '可用' : '不可用'],
+                  ['进程数上限', store.data.Limits.Pids ? '可用' : '不可用'],
+                ]"
+                :key="key"
+              >
+                <dt>{{ key }}</dt>
+                <dd>{{ value }}</dd>
+              </div>
+            </dl>
+          </details>
           <div class="notice" v-if="!info.Host.Security.SeccompEnabled">
-            <TriangleAlert />当前内核不支持 seccomp，仅运行可信镜像。
+            <TriangleAlert />
+            <div>
+              当前未启用 seccomp，请只运行可信镜像。
+              <details>
+                <summary>为什么会有此提示？</summary>
+                <p>
+                  seccomp 用来限制容器可调用的系统接口。若 DSM
+                  内核未编译此功能，安装套件或修改容器设置无法开启它。
+                </p>
+                <p>
+                  当前 AppArmor
+                  {{
+                    info.Host.Security.ApparmorEnabled ? "已启用" : "未启用"
+                  }}。NekoPod
+                  创建的容器默认禁止提权，这些措施无法替代系统调用过滤。
+                </p>
+              </details>
+            </div>
           </div>
         </template>
         <div class="notice" v-if="page === 'Pods' && !store.data?.PodMembers">
           <TriangleAlert />请先升级 NekoPod 本机管理服务以启用 Pod。
-        </div>
-        <div v-if="store.data?.VM?.FailedPorts?.length" class="notice">
-          <TriangleAlert />以下 NAS 端口未能恢复，请排除占用后重启增强引擎。{{
-            store.data.VM.FailedPorts.join("、")
-          }}
         </div>
         <div class="tools">
           <h2>
@@ -477,9 +477,11 @@ async function submit() {
                             ? "已暂停"
                             : r.State
                     }}</span
-                    ><small v-for="p in r.Ports" :key="p.host_port"
+                    ><small
+                      v-for="p in r.Ports"
+                      :key="p.host_port + '/' + p.protocol"
                       >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
-                      {{ p.container_port }}</small
+                      {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
                     ></template
                   ><template v-else>{{
                     page === "Images"
@@ -493,7 +495,21 @@ async function submit() {
                 </td>
                 <td>
                   <div class="ops">
-                    <template v-if="isContainer">
+                    <template v-if="isContainer && r.Owner">
+                      <button
+                        title="打开所属项目"
+                        @click="
+                          owner = r.Owner;
+                          page = 'projects';
+                        "
+                      >
+                        <FolderKanban />{{ r.Service }}
+                      </button>
+                      <button title="日志" @click="open('logs', r)">
+                        <ScrollText />
+                      </button>
+                    </template>
+                    <template v-else-if="isContainer">
                       <button
                         v-if="r.State === 'running'"
                         title="停止"
@@ -589,7 +605,10 @@ async function submit() {
                       ><small v-else>仅查看</small></template
                     >
                     <button
-                      v-else-if="r.Name !== 'nekopod'"
+                      v-else-if="
+                        r.Name !== 'nekopod' &&
+                        !(r.Owner && page === 'Networks')
+                      "
                       title="删除"
                       @click="
                         open(
@@ -642,14 +661,7 @@ async function submit() {
         </header>
         <article>
           <p v-if="caption" class="caption">{{ caption }}</p>
-          <p v-if="modal === 'vm-start'">
-            启动独立虚拟机，将分配 2 个虚拟 CPU 和 1 GiB
-            内存。上次关闭时运行的增强容器将自动恢复。
-          </p>
-          <p v-else-if="modal === 'vm-stop'" class="notice">
-            将停止增强模式中的所有容器并关闭虚拟机。数据盘会保留，下次启动时恢复原先运行的容器。原生模式不受影响。
-          </p>
-          <template v-else-if="modal === 'pull'"
+          <template v-if="modal === 'pull'"
             ><label
               >完整镜像地址<input
                 required
@@ -663,14 +675,7 @@ async function submit() {
                 autocomplete="off"
                 placeholder="http:// 或 socks5://"
             /></label>
-            <button
-              type="button"
-              @click="
-                f.Proxy = enhanced
-                  ? 'http://10.0.2.2:7890'
-                  : 'http://127.0.0.1:7890'
-              "
-            >
+            <button type="button" @click="f.Proxy = 'http://127.0.0.1:7890'">
               使用 NekoClash 默认地址
             </button></template
           >
@@ -735,10 +740,6 @@ async function submit() {
                   </option>
                 </select></label
               >
-              <small v-if="enhanced && f.Network !== 'none'"
-                >增强引擎运行期间，已映射的 NAS 端口会保留到删除容器或
-                Pod。</small
-              >
               <template v-if="f.Network !== 'none'"
                 ><div class="pair">
                   <label
@@ -767,22 +768,31 @@ async function submit() {
             <template v-if="modal === 'create'">
               <details>
                 <summary>资源、挂载与启动参数</summary>
-                <div class="pair" v-if="enhanced">
-                  <label
-                    >CPU 上限（1000 = 1 核）<input
+                <div class="pair">
+                  <label v-if="store.data?.Limits?.Quota"
+                    >CPU 上限（1000 = 1 核）
+                    <input
                       type="number"
                       min="0"
-                      max="2000"
+                      max="1024000"
                       v-model.number="f.CPUMilli"
+                      required
                   /></label>
-                  <label
-                    >进程数上限（0 默认 512）<input
+                  <label v-if="store.data?.Limits?.Pids"
+                    >进程数上限（0 不限）
+                    <input
                       type="number"
                       min="0"
-                      max="65536"
+                      max="4194304"
                       v-model.number="f.PidsLimit"
+                      required
                   /></label>
                 </div>
+                <label v-if="store.data?.Limits?.CPUs"
+                  >绑定 CPU（可用 {{ store.data.Limits.CPUs }}）<input
+                    v-model.trim="f.CPUSet"
+                    placeholder="例如 0 或 0-1,3"
+                /></label>
                 <div class="pair">
                   <label
                     >内存 MiB（0 不限）<input
