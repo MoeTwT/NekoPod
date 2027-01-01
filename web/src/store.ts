@@ -1,3 +1,4 @@
+import { packageRequest } from "./session";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 export type Row = {
@@ -56,12 +57,7 @@ export function checkAccess(status: number) {
     );
 }
 export async function call(data: object) {
-  const r = await fetch("./api.cgi", {
-    method: "POST",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-NekoPod": "1" },
-    body: JSON.stringify(data),
-  });
+  const r = await packageRequest("engine", data);
   checkAccess(r.status);
   if (r.status === 503)
     throw new Error("引擎服务未连接，请检查管理员初始化和服务状态");

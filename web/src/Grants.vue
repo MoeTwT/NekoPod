@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { packageRequest } from "./session";
 import { checkAccess } from "./store";
 import { onMounted, onUnmounted, ref } from "vue";
 import { KeyRound, Copy, ShieldCheck } from "@lucide/vue";
@@ -23,12 +24,7 @@ function hide() {
   clearTimeout(timer);
 }
 async function request(body: object) {
-  const res = await fetch("./api.cgi?view=grants", {
-    method: "POST",
-    cache: "no-store",
-    headers: { "X-NekoPod": "1", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const res = await packageRequest("grants", body);
   checkAccess(res.status);
   if (!res.ok)
     throw new Error(
