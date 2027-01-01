@@ -1,6 +1,6 @@
 # 兼容性矩阵
 
-2027-01-01 在 SA6400、DSM 7.3.2-86009 Update 6、epyc7002、x86_64、Linux 5.10.55+、cgroup v1、Btrfs 上验证。未验证其他型号、ARM64、cgroup v2 或整机重启。
+2027-01-01 在 RR 引导的模拟 SA6400、DSM 7.3.2-86009 Update 6、epyc7002、x86_64、Linux 5.10.55+、cgroup v1、Btrfs 上验证。未验证其他型号、ARM64、cgroup v2 或整机重启。
 
 | 项目 | 结果 |
 |---|---|
@@ -11,7 +11,7 @@
 | 网络 | Netavark 1.17.2、Aardvark DNS 1.17.1，独立桥接、名称解析和本机端口映射通过 |
 | iptables 1.8.3 | 私有 comment 和 mark 扩展，保留参数边界；未替换系统二进制 |
 | 资源 | 实测 67108864 字节内存与 512 CPU shares，缺少 CPU CFS 硬配额和 pids 控制器 |
-| Pod | 创建时缺少 pids 控制器，界面禁用创建，不能声称 Pod 可用 |
+| Pod | 0.3.2 保留基础容器，关闭共享父 cgroup，已验证共享网络、端口及成员独立资源限制。见[内核说明](KERNEL.md) |
 | 官方套件 | 测试前后官方 Container Manager 运行，Docker API 可达，未操作其容器 |
 | 直连与代理 | 本次直连 Docker Hub 超时，经本机 HTTP 和 SOCKS5 代理成功拉取 BusyBox。HTTPS 代理及认证代理未实测 |
 

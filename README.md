@@ -4,7 +4,7 @@
 
 在群晖 DSM 桌面管理独立的 Podman 容器。运行环境自带 Podman 5.8.11、crun、conmon、Netavark 和 Aardvark DNS。无需运行 Docker Engine，独立存放容器及镜像。
 
-**早期预览，只建议用于隔离测试。** 当前适配目标是 SA6400、DSM 7.3.2、x86_64、cgroup v1。此机型内核缺少 seccomp、pids 控制器和 CPU CFS 配额，务必只运行可信镜像。首次安装需要管理员单独校验并初始化特权服务。请先看[风险与卸载步骤](docs/INSTALL.md)。
+**早期预览，只建议用于隔离测试。** 当前验证环境为 RR 引导的模拟 SA6400、DSM 7.3.2、x86_64、cgroup v1。此机型内核缺少 seccomp、pids 控制器和 CPU CFS 配额，务必只运行可信镜像。首次安装需要管理员单独校验并初始化特权服务。请先看[风险与卸载步骤](docs/INSTALL.md)。
 
 ## 可以使用
 
@@ -12,7 +12,7 @@
 - 按完整镜像名拉取，支持单次 HTTP / HTTPS / SOCKS5 代理配置。新建容器支持内存限制、CPU 权重、TCP 端口、命名卷、环境变量和启动参数。
 - 启动、停止、重启、暂停、恢复、日志、统计与删除。支持独立 CLI 和专用网络。
 - 管理界面使用简体中文，浅色、深色和跟随系统三种外观。
-
+- [原生 Pod](docs/KERNEL.md) 支持共享网络、发布端口、加入成员、启停和空组删除。
 - [只读 MCP](docs/MCP.md) 支持限时授权、查询汇总和即时撤销。
 
 Compose、Docker 迁移、完整代理管理、内置 AI、MCP 写操作、备份、自动更新和其他机型仍在开发计划中。功能边界见[需求清单](docs/REQUIREMENTS.md)。

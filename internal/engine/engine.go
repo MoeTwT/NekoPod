@@ -23,10 +23,10 @@ const Socket = "/run/nekopod/control.sock"
 const MaxBody = 32768
 
 type Request struct {
-	Action, Target, Image, Network, Proxy, Volume, Mount string
-	HostPort, Port, Memory, CPUShares                    int
-	Command, Env                                         []string
-	ReadOnly, Loopback                                   bool
+	Action, Target, Image, Network, Proxy, Volume, Mount, Pod string
+	HostPort, Port, Memory, CPUShares                         int
+	Command, Env                                              []string
+	ReadOnly, Loopback                                        bool
 }
 
 var (
@@ -123,7 +123,12 @@ func (q Request) Args() ([]string, error) {
 			return nil, e
 		}
 		return []string{"pull", "--quiet", "--retry=1", "--tls-verify=true", "docker://" + q.Image}, nil
-	case "network-create", "volume-create", "volume-rm", "pod-create", "pod-start", "pod-stop", "pod-rm", "network-rm":
+	case "pod-start", "pod-stop", "pod-rm":
+		if !id.MatchString(t) {
+			return nil, ErrInvalid
+		}
+		return append(strings.Split(q.Action, "-"), t), nil
+	case "network-create", "volume-create", "volume-rm", "pod-create", "network-rm":
 		if !name.MatchString(t) || t == "nekopod" {
 			return nil, ErrInvalid
 		}
@@ -135,26 +140,26 @@ func (q Request) Args() ([]string, error) {
 			return []string{"network", "create", "--subnet", p.String(), t}, nil
 		}
 		if q.Action == "pod-create" {
-			if _, e := os.Stat("/sys/fs/cgroup/pids"); e != nil {
-				return nil, errors.New("pids cgroup unavailable")
-			}
-			return []string{"pod", "create", "--name", t, "--infra=false", "--share="}, nil
+			// Podman 5.8 only propagates --share-parent=false when an infra container exists.
+			return q.networkArgs([]string{"pod", "create", "--name", t, "--infra=true", "--share-parent=false", "--security-opt=no-new-privileges", "--label", podLabel + "=1"})
 		}
 		return append(strings.Split(q.Action, "-"), t), nil
 	case "create":
-		if !name.MatchString(t) || !id.MatchString(q.Image) || !name.MatchString(q.Network) || q.Network == "private" || q.Network == "host" || q.Network == "ns" || q.Network == "slirp4netns" || q.Network == "pasta" {
+		if !name.MatchString(t) || !id.MatchString(q.Image) {
 			return nil, ErrInvalid
 		}
-		a := []string{"run", "-d", "--pull=never", "--security-opt=no-new-privileges", "--http-proxy=false", "--name", t, "--network", q.Network}
-		if q.Port != 0 || q.HostPort != 0 {
-			if q.Network == "none" || q.Port < 1 || q.Port > 65535 || q.HostPort < 1024 || q.HostPort > 65535 {
+		a := []string{"run", "-d", "--pull=never", "--security-opt=no-new-privileges", "--http-proxy=false", "--name", t}
+		if q.Pod != "" {
+			if !id.MatchString(q.Pod) || q.Network != "" || q.Port != 0 || q.HostPort != 0 {
 				return nil, ErrInvalid
 			}
-			addr := "127.0.0.1"
-			if !q.Loopback {
-				addr = "0.0.0.0"
+			a = append(a, "--pod", q.Pod)
+		} else {
+			var err error
+			a, err = q.networkArgs(a)
+			if err != nil {
+				return nil, err
 			}
-			a = append(a, "-p", fmt.Sprintf("%s:%d:%d/tcp", addr, q.HostPort, q.Port))
 		}
 		if q.Memory != 0 {
 			if q.Memory < 8 || q.Memory > 1048576 {
@@ -228,6 +233,7 @@ func Run(ctx context.Context, extra []string, args ...string) (string, error) {
 
 type Container struct {
 	Id, Image, State, Status, PodName string
+	IsInfra                           bool
 	Names, Networks                   []string
 	Ports                             []struct {
 		HostIP        string `json:"host_ip"`
@@ -246,9 +252,10 @@ type Network struct {
 	Name, Driver string
 	Subnets      []struct{ Subnet, Gateway string }
 }
-type Pod struct{ Id, Name, Status string }
+
 type Snapshot struct {
 	PodCreation bool
+	PodMembers  bool
 	Containers  []Container
 	Images      []Image
 	Volumes     []Volume
@@ -270,12 +277,11 @@ type Snapshot struct {
 
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
-	_, pidsErr := os.Stat("/sys/fs/cgroup/pids")
-	s.PodCreation = pidsErr == nil
+	s.PodCreation, s.PodMembers = true, true
 	queries := []struct {
 		cmd string
 		dst any
-	}{{"ps -a", &s.Containers}, {"images", &s.Images}, {"volume ls", &s.Volumes}, {"network ls", &s.Networks}, {"pod ps", &s.Pods}, {"info", &s.Info}}
+	}{{"ps -a --pod", &s.Containers}, {"images", &s.Images}, {"volume ls", &s.Volumes}, {"network ls", &s.Networks}, {"pod ps", &s.Pods}, {"info", &s.Info}}
 	var wg sync.WaitGroup
 	errs := make([]error, len(queries))
 	for i, q := range queries {
@@ -284,7 +290,11 @@ func Status(ctx context.Context) (Snapshot, error) {
 			defer wg.Done()
 			raw, e := Run(ctx, nil, append(strings.Fields(q.cmd), "--format", "json")...)
 			if e == nil {
-				e = json.Unmarshal([]byte(raw), q.dst)
+				if q.cmd == "pod ps" {
+					s.Pods, e = parsePods(raw)
+				} else {
+					e = json.Unmarshal([]byte(raw), q.dst)
+				}
 			}
 			if e != nil {
 				errs[i] = fmt.Errorf("%s: %w", q.cmd, e)
@@ -292,6 +302,13 @@ func Status(ctx context.Context) (Snapshot, error) {
 		}()
 	}
 	wg.Wait()
+	visible := s.Containers[:0]
+	for _, c := range s.Containers {
+		if !c.IsInfra {
+			visible = append(visible, c)
+		}
+	}
+	s.Containers = visible
 	return s, errors.Join(errs...)
 }
 func Audit(action, target string, ok bool) {

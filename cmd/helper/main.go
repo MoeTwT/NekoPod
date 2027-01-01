@@ -13,9 +13,11 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"sync"
 	"time"
 )
 
+var podMu sync.Mutex
 var slots = make(chan struct{}, 3)
 
 func api(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +57,11 @@ func api(w http.ResponseWriter, r *http.Request) {
 		args, e = q.Args()
 		if e == nil {
 			var extra []string
+			if (q.Action == "create" && q.Pod != "") || q.Action == "pod-rm" || q.Action == "pod-start" || q.Action == "pod-stop" {
+				podMu.Lock()
+				defer podMu.Unlock()
+				e = engine.CheckPod(ctx, q)
+			}
 			if q.Action == "network-create" {
 				e = engine.CheckSubnet(ctx, q.Network)
 			}
