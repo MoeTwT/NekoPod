@@ -20,7 +20,6 @@ async function load() {
   } finally {
     loading.value = false;
   }
-  for (const row of mounts.value) if (!writable(row)) row.Writable = false;
 }
 function writable(row: ShareMount) {
   return available.value.some((g) => g.Path === row.Source && g.Writable);
@@ -125,6 +124,9 @@ onMounted(load);
             </select></label
           >
         </div>
+        <small v-if="!loading && m.Writable && !writable(m)" class="error"
+          >此目录没有读写授权，请改为只读或检查授权。</small
+        >
       </section>
       <p class="notice" v-if="mounts.some((m) => m.Writable)">
         容器可修改和删除所选目录里的 NAS 文件，请先备份。

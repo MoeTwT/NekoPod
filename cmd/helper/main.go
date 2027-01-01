@@ -44,7 +44,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 	var q projectRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, engine.MaxBody))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&q) != nil || q.Managed != nil || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(&q) != nil || q.Managed != nil || (q.Spec != nil && q.Spec.Managed != nil) || dec.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid", 400)
 		return
 	}

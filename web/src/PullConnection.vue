@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import ProxyButton from "./ProxyButton.vue";
 import { call, useEngine } from "./store";
 const value = defineModel<string>({ required: true });
 const store = useEngine();
@@ -9,14 +10,19 @@ const custom = ref(
     Boolean(value.value && !value.value.startsWith("@")),
 );
 const error = ref("");
-onMounted(async () => {
+let serial = 0;
+async function refresh() {
+  const n = ++serial;
+  error.value = "";
   if (!store.data?.ProxyProfiles) return;
   try {
-    profiles.value = (await call({ Action: "proxy-list" })).Profiles;
+    const list = (await call({ Action: "proxy-list" })).Profiles;
+    if (n === serial) profiles.value = list;
   } catch (e) {
-    error.value = (e as Error).message;
+    if (n === serial) error.value = (e as Error).message;
   }
-});
+}
+onMounted(refresh);
 function change(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
   custom.value = v === "custom";
@@ -25,17 +31,37 @@ function change(e: Event) {
 </script>
 <template>
   <div class="connection">
-    <label v-if="store.data?.ProxyProfiles"
-      >拉取方式
-      <select :value="custom ? 'custom' : value" @change="change">
-        <option value="">自动匹配规则</option>
-        <option v-for="p in profiles" :key="p.Name" :value="'@' + p.Name">
-          {{ p.Name }}{{ p.Default ? "（默认）" : "" }}
-        </option>
-        <option value="@direct">仅本次直连</option>
-        <option value="custom">临时代理</option>
-      </select>
-    </label>
+    <div v-if="store.data?.ProxyProfiles" class="method">
+      <label
+        >拉取方式
+        <select :value="custom ? 'custom' : value" @change="change">
+          <option value="">自动匹配规则</option>
+          <option v-for="p in profiles" :key="p.Name" :value="'@' + p.Name">
+            {{ p.Name }}{{ p.Default ? "（默认）" : "" }}
+          </option>
+          <option
+            v-if="
+              value.startsWith('@') &&
+              value !== '@direct' &&
+              !custom &&
+              !profiles.some((p) => '@' + p.Name === value)
+            "
+            :value="value"
+            disabled
+          >
+            代理不可用，请重新选择
+          </option>
+          <option value="@direct">仅本次直连</option>
+          <option value="custom">临时代理</option>
+        </select> </label
+      ><ProxyButton
+        @visible="
+          (open) => {
+            if (!open) refresh();
+          }
+        "
+      />
+    </div>
     <template v-if="custom">
       <label
         >本次拉取代理<input
@@ -61,6 +87,12 @@ function change(e: Event) {
   </div>
 </template>
 <style scoped>
+.method {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: end;
+}
 .connection {
   display: grid;
   gap: 6px;

@@ -7,3 +7,5 @@ An independent Podman manager for Synology DSM. This early preview was tested on
 Test only with trusted images. This kernel lacks seccomp and the pids controller. Native Pods use an infra container and per-member cgroups. Network and ports are shared. [Read-only MCP](docs/MCP.md) exposes aggregate status through expiring credentials. [Native Compose projects](docs/COMPOSE.md) support YAML editing, validation, deployment, service logs and rollback. [Image pull proxies](docs/PROXY.md) support project and registry rules, connection tests and one fallback proxy. [NAS bind mounts](docs/SHARES.md) require administrator-approved directories. Built-in AI and MCP write access remain planned. Build with `./build.sh`, verify with `./tests/package.sh`, then follow the [installation instructions](docs/INSTALL.md). The privileged helper has its own removal procedure.
 
 AGPL-3.0 · MoeTwT, with OpenAI Codex.
+
+[Edit and recreate](docs/USER_GUIDE.md) supported standalone containers and Pod members with a change preview and automatic recovery on startup failure. Update both the SPK and the local helper. Open proxy settings next to the image pull button or the connection selector.

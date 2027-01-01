@@ -5,6 +5,7 @@ import {
   ref,
   onMounted,
   onUnmounted,
+  nextTick,
 } from "vue";
 import {
   Activity,
@@ -33,14 +34,15 @@ import {
   ShieldAlert,
   TriangleAlert,
   Bot,
-  Cable,
+  Pencil,
 } from "@lucide/vue";
 import { useEngine, call, type Page, type Row, type ShareMount } from "./store";
 import ShareFolders from "./ShareFolders.vue";
 import PullConnection from "./PullConnection.vue";
-import Proxies from "./Proxies.vue";
+import ProxyButton from "./ProxyButton.vue";
 import Grants from "./Grants.vue";
 const Projects = defineAsyncComponent(() => import("./Projects.vue"));
+const proxyOpen = ref(false);
 const editing = ref(false),
   owner = ref("");
 const store = useEngine();
@@ -52,12 +54,9 @@ const tabs = [
   ["Images", "镜像", Layers],
   ["Networks", "网络", Network],
   ["Volumes", "存储卷", HardDrive],
-  ["proxies", "代理", Cable],
   ["mcp", "AI 管理", Bot],
 ] as const;
-const page = ref<"proxies" | "projects" | Page | "overview" | "mcp">(
-    "overview",
-  ),
+const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
   query = ref(""),
   pending = ref(false),
   issue = ref(""),
@@ -111,9 +110,7 @@ const bytes = (n = 0) =>
     : (n / 2 ** 20).toFixed(1) + " MB";
 const rows = computed(() =>
   (
-    (page.value === "mcp" ||
-    page.value === "proxies" ||
-    page.value === "projects"
+    (page.value === "mcp" || page.value === "projects"
       ? []
       : page.value === "overview"
         ? containers.value
@@ -137,6 +134,7 @@ const label: Record<string, string> = {
   stats: "资源统计",
   pull: "拉取镜像",
   create: "创建容器",
+  rebuild: "编辑配置与重建",
   "volume-create": "创建存储卷",
   "volume-rm": "删除存储卷",
   "pod-create": "创建 Pod",
@@ -149,7 +147,6 @@ const label: Record<string, string> = {
 const add = computed(
   () =>
     ({
-      proxies: "",
       projects: "",
       overview: "create",
       Containers: "create",
@@ -164,9 +161,14 @@ const isContainer = computed(() =>
   ["Containers", "overview"].includes(page.value),
 );
 const mode = computed(() =>
-  ["create", "pull", "network-create", "pod-create", "volume-create"].includes(
-    modal.value,
-  ),
+  [
+    "create",
+    "rebuild",
+    "pull",
+    "network-create",
+    "pod-create",
+    "volume-create",
+  ].includes(modal.value),
 );
 let clock: number,
   flash: number,
@@ -188,9 +190,10 @@ onMounted(() => {
       shown &&
       !pending.value &&
       !editing.value &&
+      !proxyOpen.value &&
       !modal.value
     ) {
-      if (store.data && ["proxies", "mcp"].includes(page.value)) return;
+      if (store.data && page.value === "mcp") return;
       if (["overview", "Containers", "projects"].includes(page.value))
         store.poll();
       else store.refresh();
@@ -202,7 +205,29 @@ onUnmounted(() => {
   clearTimeout(flash);
   window.removeEventListener("message", visible);
 });
-function open(a: string, r?: Row) {
+type Change = { Field: string; Before: string; After: string };
+type Preview = { changes: Change[]; request: object };
+const original = ref<{
+  Revision: string;
+  State: string;
+  ArgumentCount: number;
+}>();
+const preview = ref<Preview>();
+const keepCommand = ref(true),
+  keepOld = ref(true),
+  confirmation = ref("");
+const rebuild = computed(() => modal.value === "rebuild");
+const creating = computed(() => rebuild.value || modal.value === "create");
+const article = ref<HTMLElement>();
+function back() {
+  preview.value = undefined;
+  confirmation.value = "";
+  issue.value = "";
+  article.value?.scrollTo(0, 0);
+}
+async function open(a: string, r?: Row) {
+  original.value = undefined;
+  back();
   f.value = empty();
   target.value = r
     ? a === "volume-rm" || a === "network-rm"
@@ -218,11 +243,30 @@ function open(a: string, r?: Row) {
   modal.value = a;
   output.value = "";
   issue.value = "";
-  if (["logs", "stats", "start", "unpause"].includes(a)) submit();
+  if (a === "rebuild") {
+    pending.value = true;
+    try {
+      const view = await call({
+        Action: "container-config",
+        Target: target.value,
+      });
+      const { Env, Command, Action, ...spec } = view.Spec;
+      f.value = { ...empty(), ...spec, env: Env.join("\n") };
+      keepCommand.value = view.ArgumentCount > 0;
+      keepOld.value = !spec.Pod;
+      original.value = view;
+    } catch (e) {
+      issue.value = (e as Error).message;
+    } finally {
+      pending.value = false;
+    }
+  } else if (["logs", "stats", "start", "unpause"].includes(a)) submit();
 }
 function close() {
   if (!pending.value) {
     modal.value = "";
+    preview.value = undefined;
+    original.value = undefined;
     f.value = empty();
     issue.value = "";
     output.value = "";
@@ -234,36 +278,87 @@ async function submit() {
   issue.value = "";
   try {
     const { args, env, Pod, ...body } = f.value;
-    const member = modal.value === "create" && Pod;
-    const podOptions = member ? { Pod, Network: "", Port: 0, HostPort: 0 } : {};
     const { CPUMilli, PidsLimit, CPUSet, Shares, ...common } = body;
-    const res = await call({
-      Action: modal.value,
-      ...(mode.value
-        ? {
-            ...common,
-            ...(modal.value === "create" && Shares.length ? { Shares } : {}),
-            ...(CPUSet ? { CPUSet } : {}),
-            ...(store.data?.Limits?.Quota ? { CPUMilli } : {}),
-            ...(store.data?.Limits?.Pids ? { PidsLimit } : {}),
-            ...podOptions,
-            Env: env.split("\n").filter(Boolean),
-            Command: args.split("\n").filter(Boolean),
-          }
-        : { Target: target.value }),
-    });
+    const spec = {
+      ...common,
+      Memory: common.Memory || 0,
+      CPUShares: common.CPUShares || 0,
+      HostPort: common.HostPort || 0,
+      Port: common.Port || 0,
+      ...(creating.value && Shares.length ? { Shares } : {}),
+      ...(CPUSet ? { CPUSet } : {}),
+      ...(store.data?.Limits?.Quota || rebuild.value ? { CPUMilli } : {}),
+      ...(store.data?.Limits?.Pids || rebuild.value ? { PidsLimit } : {}),
+      ...(creating.value && Pod
+        ? { Pod, Network: "", Port: 0, HostPort: 0 }
+        : {}),
+      ...(common.Network === "none" ? { HostPort: 0, Port: 0 } : {}),
+      ...(!common.Volume ? { ReadOnly: false, Mount: "" } : {}),
+      Env: env.split("\n").filter(Boolean),
+      Command:
+        rebuild.value && keepCommand.value
+          ? []
+          : args.split("\n").filter(Boolean),
+    };
+    let res;
+    if (rebuild.value) {
+      if (!original.value) return;
+      if (!preview.value) {
+        const request = {
+          Target: target.value,
+          Revision: original.value.Revision,
+          Spec: {
+            ...spec,
+            ...(spec.Shares
+              ? { Shares: spec.Shares.map((row) => ({ ...row })) }
+              : {}),
+          },
+          KeepCommand: keepCommand.value,
+        };
+        const changes = await call({ ...request, Action: "container-preview" });
+        preview.value = { changes, request };
+        article.value?.scrollTo(0, 0);
+        return;
+      }
+      if (confirmation.value !== f.value.Target) return;
+      res = await call({
+        ...preview.value.request,
+        Action: "container-rebuild",
+        Confirm: confirmation.value,
+        KeepOld: keepOld.value,
+      });
+    } else {
+      res = await call({
+        Action: modal.value,
+        ...(mode.value ? spec : { Target: target.value }),
+      });
+    }
     if (modal.value === "logs" || modal.value === "stats") {
       output.value = res || "暂无输出";
       return;
     }
-    toast.value = label[modal.value] + "成功";
+    toast.value = rebuild.value
+      ? "重建成功" +
+        (res.Backup
+          ? " · " + (res.Warning || "已保留原容器") + " " + res.Backup
+          : "")
+      : label[modal.value] + "成功";
     clearTimeout(flash);
-    flash = window.setTimeout(() => (toast.value = ""), 3500);
+    flash = window.setTimeout(
+      () => (toast.value = ""),
+      res?.Backup ? 10000 : 3500,
+    );
     modal.value = "";
+    preview.value = undefined;
+    original.value = undefined;
     f.value = empty();
     await store.refresh();
   } catch (e) {
     issue.value = (e as Error).message;
+    await nextTick();
+    article.value
+      ?.querySelector(".error")
+      ?.scrollIntoView({ block: "nearest" });
   } finally {
     pending.value = false;
   }
@@ -301,7 +396,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.1 · 预览版</small>
+        ><small>v0.6.2 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -311,17 +406,16 @@ async function submit() {
         <small v-if="store.updated">更新于 {{ store.updated }}</small
         ><button title="刷新" @click="store.refresh" :disabled="store.loading">
           <RefreshCw :class="{ spin: store.loading }" /></button
-        ><button v-if="store.data && add" class="primary" @click="open(add)">
+        ><ProxyButton
+          v-if="page === 'Images' && store.data?.ProxyProfiles"
+          @visible="proxyOpen = $event"
+        /><button v-if="store.data && add" class="primary" @click="open(add)">
           <component :is="add === 'pull' ? ArrowDownToLine : Plus" />{{
             label[add]
           }}
         </button>
       </header>
       <Grants v-if="page === 'mcp' && !store.error" />
-      <Proxies
-        v-else-if="page === 'proxies' && (editing || !!store.data)"
-        @editing="editing = $event"
-      />
       <Projects
         v-else-if="page === 'projects' && (editing || info?.Version?.Version)"
         :owner="owner"
@@ -417,6 +511,9 @@ async function submit() {
         <div class="notice" v-if="page === 'Pods' && !store.data?.PodMembers">
           <TriangleAlert />请先升级 NekoPod 本机管理服务以启用 Pod。
         </div>
+        <small v-if="page === 'Containers' && !store.data?.Rebuild"
+          >编辑与重建需要更新 NekoPod 本机管理服务至 0.6.2 或更高版本。</small
+        >
         <div class="tools">
           <h2>
             {{ page === "overview" ? "容器" : title }}
@@ -527,6 +624,17 @@ async function submit() {
                       </button>
                     </template>
                     <template v-else-if="isContainer">
+                      <button
+                        v-if="
+                          store.data?.Rebuild &&
+                          r.State !== 'paused' &&
+                          !/^np-backup-[a-f0-9]{24}$/.test(name(r))
+                        "
+                        title="编辑配置"
+                        @click="open('rebuild', r)"
+                      >
+                        <Pencil />
+                      </button>
                       <button
                         v-if="r.State === 'running'"
                         title="停止"
@@ -663,7 +771,12 @@ async function submit() {
     </main>
     <div v-if="toast" class="toast" role="status">{{ toast }}</div>
     <div class="shade" v-if="modal" @click.self="close">
-      <form role="dialog" aria-modal="true" @submit.prevent="submit">
+      <form
+        role="dialog"
+        aria-modal="true"
+        @submit.prevent="submit"
+        autocomplete="off"
+      >
         <header>
           <h2>{{ label[modal] }}</h2>
           <span class="grow"></span
@@ -676,9 +789,53 @@ async function submit() {
             <X />
           </button>
         </header>
-        <article>
-          <p v-if="caption" class="caption">{{ caption }}</p>
-          <template v-if="modal === 'pull'"
+        <article ref="article">
+          <p v-if="caption && (!rebuild || preview)" class="caption">
+            {{ caption }}
+          </p>
+          <template v-if="rebuild && !original"
+            ><p v-if="pending">正在读取配置…</p></template
+          >
+          <template v-else-if="preview && original">
+            <h3>确认重建</h3>
+            <p class="notice">
+              {{
+                original.State === "running"
+                  ? "重建会短暂停机，新容器启动失败时将尝试恢复原容器。"
+                  : "重建后保持停止状态。"
+              }}新容器不会继承原容器可写层中的文件。卷和共享目录不会被删除，数据变动无法回滚。
+            </p>
+            <div class="diff" v-if="preview.changes.length">
+              <div class="pair">
+                <small>当前配置</small><small>重建后</small>
+              </div>
+              <div v-for="(item, i) in preview.changes" :key="i">
+                <strong>{{ item.Field }}</strong>
+                <div class="pair">
+                  <span>{{ item.Before || "—" }}</span><span>{{
+                    item.After || "—"
+                  }}</span>
+                </div>
+              </div>
+            </div>
+            <p v-else>配置未变，将按原配置重新创建容器。</p>
+            <label class="check" v-if="!f.Pod"
+              ><input
+                type="checkbox"
+                v-model="keepOld"
+              />保留已停止的原容器（自动改名）</label
+            >
+            <p v-if="!keepOld" class="notice">
+              重建成功后将移除原容器及其可写层。
+            </p>
+            <label
+              >输入容器名称 {{ f.Target }} 确认<input
+                required
+                v-model="confirmation"
+                autocomplete="off"
+            /></label>
+          </template>
+          <template v-else-if="modal === 'pull'"
             ><label
               >完整镜像地址<input
                 required
@@ -691,6 +848,7 @@ async function submit() {
             ><label
               >名称<input
                 v-model.trim="f.Target"
+                :readonly="rebuild"
                 required
                 pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,95}"
             /></label>
@@ -700,7 +858,7 @@ async function submit() {
                 v-model.trim="f.Network"
                 placeholder="10.210.32.0/24"
             /></label>
-            <template v-if="modal === 'create'">
+            <template v-if="creating">
               <label
                 >镜像<select required v-model="f.Image">
                   <option value="" disabled>请选择本地镜像</option>
@@ -714,7 +872,7 @@ async function submit() {
                 </select></label
               >
               <label v-if="store.data?.Pods?.some((p) => p.Managed)"
-                >所属 Pod<select v-model="f.Pod">
+                >所属 Pod<select v-model="f.Pod" :disabled="rebuild">
                   <option value="">独立容器</option>
                   <option
                     v-for="p in store.data?.Pods?.filter((p) => p.Managed)"
@@ -729,9 +887,7 @@ async function submit() {
                 >共享 Pod 的网络和端口。内存限制和 CPU 权重按容器生效。</small
               >
             </template>
-            <template
-              v-if="modal === 'pod-create' || (modal === 'create' && !f.Pod)"
-            >
+            <template v-if="modal === 'pod-create' || (creating && !f.Pod)">
               <small v-if="modal === 'pod-create'"
                 >成员共享网络和端口，资源限制按容器设置。删除 Pod
                 前需先移除成员。</small
@@ -773,9 +929,9 @@ async function submit() {
                 </p></template
               >
             </template>
-            <template v-if="modal === 'create'">
+            <template v-if="creating">
               <ShareFolders v-if="store.data?.ShareMounts" v-model="f.Shares" />
-              <details>
+              <details :open="rebuild">
                 <summary>资源、命名卷与启动参数</summary>
                 <div class="pair">
                   <label v-if="store.data?.Limits?.Quota"
@@ -830,17 +986,23 @@ async function submit() {
                 <label class="check"
                   ><input type="checkbox" v-model="f.ReadOnly" />只读挂载</label
                 >
-                <label
+                <label v-if="rebuild && original?.ArgumentCount" class="check"
+                  ><input
+                    type="checkbox"
+                    v-model="keepCommand"
+                  />保留原启动命令（{{ original.ArgumentCount }} 个参数）</label
+                >
+                <label v-if="!rebuild || !keepCommand"
                   >启动命令（每行一个参数）<textarea
                     v-model="f.args"
                     placeholder="sleep&#10;3600"
                   ></textarea>
                 </label>
                 <label
-                  >环境变量（每行 KEY=value）<textarea
-                    v-model="f.env"
-                    spellcheck="false"
-                  ></textarea>
+                  >环境变量（每行 KEY=value）<small v-if="rebuild"
+                    >只写变量名保留原值，填写 KEY=value
+                    替换，删除整行移除。</small
+                  ><textarea v-model="f.env" spellcheck="false"></textarea>
                 </label>
               </details> </template
           ></template>
@@ -857,18 +1019,37 @@ async function submit() {
             required
             placeholder="存储卷名称"
           />
-          <div class="error" v-if="issue">{{ issue }}</div>
+          <div class="error" role="alert" v-if="issue">{{ issue }}</div>
         </article>
         <footer>
-          <button type="button" @click="close" :disabled="pending">关闭</button
+          <button
+            v-if="preview"
+            type="button"
+            @click="back"
+            :disabled="pending"
+          >
+            返回修改
+          </button>
+          <button v-else type="button" @click="close" :disabled="pending">
+            关闭</button
           ><button
-            v-if="!['logs', 'stats'].includes(modal)"
+            v-if="(!rebuild || original) && !['logs', 'stats'].includes(modal)"
             class="primary"
             :disabled="
-              pending || (modal === 'volume-rm' && f.Target !== target)
+              pending ||
+              (!!preview && confirmation !== f.Target) ||
+              (modal === 'volume-rm' && f.Target !== target)
             "
           >
-            {{ pending ? "执行中…" : label[modal] }}
+            {{
+              pending
+                ? "执行中…"
+                : rebuild
+                  ? preview
+                    ? "确认重建"
+                    : "预览变更"
+                  : label[modal]
+            }}
           </button>
         </footer>
       </form>

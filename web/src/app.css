@@ -324,7 +324,7 @@ th {
   padding: 9px 10px;
 }
 th:last-child {
-  width: 184px;
+  width: 222px;
 }
 td small {
   display: block;
@@ -506,4 +506,22 @@ pre {
   margin: 4px 0 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.diff {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff .pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.diff strong {
+  display: block;
+  margin-bottom: 5px;
+}
+.diff .pair span:first-child {
+  color: var(--muted);
 }

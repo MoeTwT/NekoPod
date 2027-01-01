@@ -19,6 +19,8 @@ import (
 )
 
 type projectRequest struct {
+	Spec                 *engine.Request
+	KeepOld, KeepCommand bool
 	engine.Request
 	Change                 *proxy.Change
 	Files                  compose.Files
@@ -126,6 +128,9 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 				return nil, errors.New("当前引擎有任务正在执行")
 			}
 			defer l.write.Unlock()
+		}
+		if strings.HasPrefix(q.Action, "container-") {
+			return editContainer(ctx, q)
 		}
 		if q.Action == "pull" {
 			p, e := proxies.Read()
