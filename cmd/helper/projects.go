@@ -16,9 +16,12 @@ import (
 	"github.com/MoeTwT/NekoPod/internal/compose"
 	"github.com/MoeTwT/NekoPod/internal/engine"
 	"github.com/MoeTwT/NekoPod/internal/proxy"
+	"github.com/MoeTwT/NekoPod/internal/registry"
 )
 
 type projectRequest struct {
+	Registry             string
+	Page                 int
 	Spec                 *engine.Request
 	KeepOld, KeepCommand bool
 	engine.Request
@@ -118,6 +121,22 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	if !strings.HasPrefix(q.Action, "project-") {
 		switch q.Action {
+		case "image-pull":
+			policy, err := proxies.Read()
+			if err != nil {
+				return nil, err
+			}
+			return transfers.start(l, policy, q.Image, q.Proxy, local)
+		case "image-pull-status":
+			return transfers.status(), nil
+		case "image-pull-cancel":
+			return transfers.cancelJob(q.Job)
+		case "registry-search", "registry-tags":
+			policy, err := proxies.Read()
+			if err != nil {
+				return nil, err
+			}
+			return registry.Lookup(ctx, policy, q.Proxy, registry.Query{Registry: q.Registry, Term: q.Target, Page: q.Page, Tags: q.Action == "registry-tags"})
 		case "share-list":
 			return shares.list()
 		case "activity":

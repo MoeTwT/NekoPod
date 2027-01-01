@@ -7,3 +7,5 @@
 首次安裝需由管理員核對並初始化本機服務。測試機核心缺少 seccomp 和 pids 控制器，請僅使用可信任的映像檔。[唯讀 MCP](docs/MCP.md) 支援限時授權和撤銷。[原生 Compose 專案](docs/COMPOSE.md) 支援多檔編輯、驗證、部署、服務記錄及版本回復。[映像檔下載代理](docs/PROXY.md) 支援依專案和倉庫選擇連線、測試與備援切換。[NAS 共用資料夾](docs/SHARES.md) 支援掛載已授權的目錄。內建 AI 與寫入權限仍在規劃中。請參閱[安裝與移除](docs/INSTALL.md)、[建置方式](docs/BUILD.md)及[測試紀錄](docs/TESTING.md)。
 
 支援[編輯與重建](docs/USER_GUIDE.md)獨立容器及 Pod 成員，可預覽差異，啟動失敗時會嘗試還原。請同步更新 SPK 和本機管理服務。代理設定已移至映像檔下載按鈕及連線選項旁。
+
+[映像檔倉庫](docs/USER_GUIDE.md)可搜尋 Docker Hub 和 Quay.io 公開映像檔，依標籤或摘要下載，查看背景下載狀態及取消任務。套件與本機管理服務均需更新至 0.6.3 或以上。

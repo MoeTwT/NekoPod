@@ -297,19 +297,20 @@ type Network struct {
 }
 
 type Snapshot struct {
-	Rebuild       bool
-	ShareMounts   bool
-	ProxyProfiles bool
-	Limits        Limits
-	Compose       bool
-	PodCreation   bool
-	PodMembers    bool
-	Containers    []Container
-	Images        []Image
-	Volumes       []Volume
-	Networks      []Network
-	Pods          []Pod
-	Info          struct {
+	RegistrySearch bool
+	Rebuild        bool
+	ShareMounts    bool
+	ProxyProfiles  bool
+	Limits         Limits
+	Compose        bool
+	PodCreation    bool
+	PodMembers     bool
+	Containers     []Container
+	Images         []Image
+	Volumes        []Volume
+	Networks       []Network
+	Pods           []Pod
+	Info           struct {
 		Version struct{ Version string }
 		Host    struct {
 			Kernel, Arch, CgroupVersion, NetworkBackend string
@@ -352,6 +353,7 @@ func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.Compose = true
 	s.Rebuild = true
+	s.RegistrySearch = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true
 	s.Limits = DetectLimits()
