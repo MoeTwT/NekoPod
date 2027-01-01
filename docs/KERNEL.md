@@ -20,4 +20,4 @@ NekoPod 0.3.2 创建 Pod 时保留基础容器并使用 `--share-parent=false`�
 
 [RR 的 7.3 基础配置](https://github.com/RROrg/dsm_linux/blob/epyc7002-7.3-5.10.55/synology/synoconfigs/epyc7002)关闭了上述三类功能。运行中的系统也没有提供这些接口。基础配置不能代替实际引导版本的最终配置。[Linux 5.10 调度与控制组配置](https://github.com/torvalds/linux/blob/v5.10/init/Kconfig)和[架构配置](https://github.com/torvalds/linux/blob/v5.10/arch/Kconfig)将它们定义为布尔选项，不能编译为独立可加载模块。AppArmor 和 CPU 权重仍可使用，但不能提供等价功能。
 
-需要所有能力时，可评估独立虚拟机的 Linux 内核，或在隔离测试机验证与当前 RR、DSM 构建和模块匹配的定制内核。前者只影响虚拟机内的工作负载。后者需准备可回退的原引导、独立数据备份和本地控制台，另行验证磁盘、网络、存储卷、套件及升级兼容性。NekoPod 不修改宿主内核或引导。当前套件只提供原生模式。
+需要所有能力时，可评估独立虚拟机的 Linux 内核，或在隔离测试机验证与当前 RR、DSM 构建和模块匹配的定制内核。前者只影响虚拟机内的工作负载。后者需准备可回退的原引导、独立数据备份和本地控制台，另行验证磁盘、网络、存储卷、套件及升级兼容性。NekoPod 不修改宿主内核或引导。从 0.4.0 开始可选用[增强模式](ENHANCED.md)，在独立虚拟机中提供这三项能力。

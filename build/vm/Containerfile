@@ -1,0 +1,4 @@
+FROM scratch
+ADD alpine.tar.gz /
+RUN apk add --no-cache linux-virt podman crun netavark aardvark-dns nftables iproute2 kmod ca-certificates e2fsprogs cpio gzip && \
+    apk add --no-cache --initdb --root /qemu --repositories-file /etc/apk/repositories --keys-dir /etc/apk/keys --no-scripts qemu-system-x86_64 seabios

@@ -27,6 +27,8 @@
 4. 通过 HTTPS 登录 DSM，从主菜单打开 NekoPod。先查看版本和安全提示。使用 `sudo /usr/local/bin/nekopod info` 验证 CLI。管理服务仅开放私有 Unix 套接字。
 5. 升级 SPK 会更新桌面应用和 CGI。特权服务保持现有版本。引擎更新必须单独验证、备份及迁移，当前不支持自动引擎升级。已有目录或服务会阻止覆盖安装。
 
+可选安装[增强引擎](ENHANCED.md)。卸载前请先关闭增强引擎并备份其数据盘。
+
 ## 停用和移除
 
 先停止所有 NekoPod 容器和套件。确认 `readlink /usr/local/bin/nekopod` 指向安装卷的 @NekoPod 目录，检查 `sudo /usr/local/bin/nekopod ps`。在 root 下执行该**私有目录**中的 `./remove`，然后在套件中心卸载。此步骤移除服务、专用 AppArmor 策略和 CLI 链接，保留引擎目录及数据。单独卸载 SPK 不会自动移除 root 服务。不要删除任何共享挂载或其他套件目录。已加载的模块和部分通用 Netavark 链可能留在内核中。

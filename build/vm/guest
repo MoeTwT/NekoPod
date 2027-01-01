@@ -1,0 +1,6 @@
+#!/bin/sh
+cd /
+/helper guest
+sync
+umount /data
+poweroff -f
