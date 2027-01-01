@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import ProxyButton from "./ProxyButton.vue";
 import { call, useEngine } from "./store";
+defineProps<{ label?: string }>();
 const value = defineModel<string>({ required: true });
 const store = useEngine();
 const profiles = ref<{ Name: string; Default: boolean }[]>([]);
 const custom = ref(
   !store.data?.ProxyProfiles ||
+    value.value === "@" ||
     Boolean(value.value && !value.value.startsWith("@")),
 );
+watch(value, (v) => {
+  custom.value =
+    !store.data?.ProxyProfiles || v === "@" || Boolean(v && !v.startsWith("@"));
+});
 const error = ref("");
 let serial = 0;
 async function refresh() {
@@ -33,7 +39,7 @@ function change(e: Event) {
   <div class="connection">
     <div v-if="store.data?.ProxyProfiles" class="method">
       <label
-        >拉取方式
+        >{{ label || "拉取方式" }}
         <select :value="custom ? 'custom' : value" @change="change">
           <option value="">自动匹配规则</option>
           <option v-for="p in profiles" :key="p.Name" :value="'@' + p.Name">
@@ -64,7 +70,8 @@ function change(e: Event) {
     </div>
     <template v-if="custom">
       <label
-        >本次拉取代理<input
+        >{{ label ? "本次登录代理" : "本次拉取代理"
+        }}<input
           type="password"
           :required="!!store.data?.ProxyProfiles"
           :value="value === '@' ? '' : value"
@@ -81,9 +88,11 @@ function change(e: Event) {
       </button>
     </template>
     <small v-if="error" class="error">{{ error }}</small>
-    <small v-else-if="!custom && !value && store.data?.ProxyProfiles"
-      >按项目、仓库、默认配置依次匹配。未匹配时直连。</small
-    >
+    <small v-else-if="!custom && !value && store.data?.ProxyProfiles">{{
+      label
+        ? "按仓库和默认配置匹配。未匹配时直连。"
+        : "按项目、仓库、默认配置依次匹配。未匹配时直连。"
+    }}</small>
   </div>
 </template>
 <style scoped>

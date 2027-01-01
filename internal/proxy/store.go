@@ -2,15 +2,10 @@
 package proxy
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/MoeTwT/NekoPod/internal/engine"
+	"github.com/MoeTwT/NekoPod/internal/secretfile"
 )
 
 type Profile struct {
@@ -49,7 +45,6 @@ var errUnreadable = errors.New("无法解密代理配置，请检查配置文件
 var profileName = regexp.MustCompile(`^[a-zA-Z0-9\p{Han}][a-zA-Z0-9_ .\p{Han}-]{0,39}$`)
 var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 var registryName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$`)
-var format = []byte("NekoPod-pull-policy-v1")
 
 // Match the host portion accepted by the pull command, including an explicit port.
 func validRegistry(r string) bool {
@@ -67,87 +62,24 @@ func validRegistry(r string) bool {
 	return e == nil && n > 0
 }
 
-func (s *Store) key(create bool) (cipher.AEAD, error) {
-	path := filepath.Join(s.Dir, "pull.key")
-	key, e := os.ReadFile(path)
-	if os.IsNotExist(e) && create {
-		key = make([]byte, 32)
-		rand.Read(key)
-		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			return nil, e
-		}
-		_, e = f.Write(key)
-		if e == nil {
-			e = f.Sync()
-		}
-		f.Close()
-		if e != nil {
-			return nil, e
-		}
-	} else if e != nil || len(key) != 32 {
-		return nil, errUnreadable
-	}
-	block, e := aes.NewCipher(key)
-	if e != nil {
-		return nil, e
-	}
-	return cipher.NewGCMWithRandomNonce(block)
+func (s *Store) file() secretfile.File {
+	return secretfile.File{Dir: s.Dir, Name: "pull", Domain: "NekoPod-pull-policy-v1"}
 }
 func (s *Store) read() (Policy, error) {
 	var p Policy
-	b, e := os.ReadFile(filepath.Join(s.Dir, "pull.enc"))
-	if os.IsNotExist(e) {
-		if _, k := os.Stat(filepath.Join(s.Dir, "pull.key")); !os.IsNotExist(k) {
-			return p, errUnreadable
-		}
+	ok, e := s.file().Read(&p)
+	if e != nil {
+		return Policy{}, errUnreadable
+	}
+	if !ok {
 		return Policy{View: View{Profiles: []Profile{}}, Accounts: map[string]account{}}, nil
 	}
-	if e != nil {
-		return p, errUnreadable
-	}
-	a, e := s.key(false)
-	if e != nil {
-		return p, errUnreadable
-	}
-	raw, e := a.Open(nil, nil, b, format)
-	if e != nil || json.Unmarshal(raw, &p) != nil || p.Accounts == nil || p.Revision == "" || p.validate() != nil {
+	if p.Accounts == nil || p.Revision == "" || p.validate() != nil {
 		return Policy{}, errUnreadable
 	}
 	return p, nil
 }
 func (s *Store) Read() (Policy, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.read() }
-
-func (s *Store) write(p Policy) error {
-	if e := os.MkdirAll(s.Dir, 0700); e != nil {
-		return e
-	}
-	raw, e := json.Marshal(p)
-	if e != nil {
-		return e
-	}
-	f, e := os.CreateTemp(s.Dir, ".pull-*")
-	if e != nil {
-		return e
-	}
-	defer os.Remove(f.Name())
-	a, e := s.key(true)
-	if e != nil {
-		f.Close()
-		return e
-	}
-	_, e = f.Write(a.Seal(nil, nil, raw, format))
-	if e == nil {
-		e = f.Sync()
-	}
-	if err := f.Close(); e == nil {
-		e = err
-	}
-	if e != nil {
-		return e
-	}
-	return os.Rename(f.Name(), filepath.Join(s.Dir, "pull.enc"))
-}
 
 func (p Policy) index(name string) int {
 	return slices.IndexFunc(p.Profiles, func(v Profile) bool { return v.Name == name })
@@ -247,7 +179,7 @@ func (s *Store) Update(revision string, c Change, remove bool) (View, error) {
 	var b [12]byte
 	rand.Read(b[:])
 	p.Revision = hex.EncodeToString(b[:])
-	if e = s.write(p); e != nil {
+	if e = s.file().Write(p); e != nil {
 		return View{}, e
 	}
 	return p.View, nil

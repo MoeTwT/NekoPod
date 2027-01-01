@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -250,7 +251,13 @@ func (b *limitBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 func Run(ctx context.Context, extra []string, args ...string) (string, error) {
+	return run(ctx, extra, nil, args...)
+}
+func run(ctx context.Context, extra []string, auth *os.File, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "./nekopod", args...)
+	if auth != nil {
+		cmd.ExtraFiles = []*os.File{auth}
+	}
 	cmd.Env = append([]string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}, extra...)
 	out := &limitBuffer{Max: 4 << 20}
 	errout := &limitBuffer{Max: 8192}
@@ -297,6 +304,7 @@ type Network struct {
 }
 
 type Snapshot struct {
+	RegistryAuth   bool
 	RegistrySearch bool
 	Rebuild        bool
 	ShareMounts    bool
@@ -349,11 +357,31 @@ func parseContainers(raw string) ([]Container, error) {
 	}
 	return visible, nil
 }
+
+// Podman can return one row per tag with the same ID and Names.
+func uniqueImages(rows []Image) []Image {
+	indices := make(map[string]int, len(rows))
+	result := rows[:0]
+	for _, row := range rows {
+		if i, ok := indices[row.Id]; ok && row.Id != "" {
+			for _, name := range row.Names {
+				if !slices.Contains(result[i].Names, name) {
+					result[i].Names = append(result[i].Names, name)
+				}
+			}
+			continue
+		}
+		indices[row.Id] = len(result)
+		result = append(result, row)
+	}
+	return result
+}
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.Compose = true
 	s.Rebuild = true
 	s.RegistrySearch = true
+	s.RegistryAuth = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true
 	s.Limits = DetectLimits()
@@ -378,6 +406,8 @@ func Status(ctx context.Context) (Snapshot, error) {
 					e = json.Unmarshal([]byte(raw), q.dst)
 					if e == nil {
 						switch q.cmd {
+						case "images":
+							s.Images = uniqueImages(s.Images)
 						case "network ls":
 							e = projectLabels(raw, func(i int, id, _ string) { s.Networks[i].Owner = id })
 						case "volume ls":

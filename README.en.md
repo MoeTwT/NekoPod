@@ -10,4 +10,4 @@ AGPL-3.0 · MoeTwT, with OpenAI Codex.
 
 [Edit and recreate](docs/USER_GUIDE.md) supported standalone containers and Pod members with a change preview and automatic recovery on startup failure. Update both the SPK and the local helper. Open proxy settings next to the image pull button or the connection selector.
 
-[Image registry search](docs/USER_GUIDE.md) covers public Docker Hub and Quay.io repositories. Browse tags, pull by tag or digest, and monitor or cancel the latest background pull. Both the SPK and local helper must be at least 0.6.3.
+[Image registry search](docs/USER_GUIDE.md) covers public Docker Hub and Quay.io repositories. Browse tags, pull by tag or digest, and monitor or cancel the latest background pull. For private HTTPS registries, update both the SPK and local helper to 0.6.4 or later. Sign in under Images and pull by full image reference. Native Compose pulls use the same saved login for the exact host and port. Search remains public.

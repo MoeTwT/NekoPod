@@ -44,7 +44,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 	var q projectRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, engine.MaxBody))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&q) != nil || q.Managed != nil || (q.Spec != nil && q.Spec.Managed != nil) || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(&q) != nil || q.Managed != nil || (q.Login != nil && q.Action != "registry-login") || (q.Spec != nil && q.Spec.Managed != nil) || dec.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid", 400)
 		return
 	}
@@ -77,7 +77,6 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 			}
 		}
 		if e == nil {
-			var extra []string
 			if (q.Action == "create" && q.Pod != "") || q.Action == "pod-rm" || q.Action == "pod-start" || q.Action == "pod-stop" {
 				podMu.Lock()
 				defer podMu.Unlock()
@@ -87,10 +86,9 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 				e = engine.CheckSubnet(ctx, q.Network)
 			}
 			if q.Action == "pull" {
-				extra, e = engine.ProxyEnv(q.Proxy)
-			}
-			if e == nil {
-				v, e = engine.Run(ctx, extra, args...)
+				v, e = pullImage(ctx, q, args)
+			} else if e == nil {
+				v, e = engine.Run(ctx, nil, args...)
 			}
 		}
 		engine.Audit(q.Action, q.Target, e == nil)

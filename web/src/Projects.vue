@@ -21,6 +21,7 @@ import {
 } from "@lucide/vue";
 import { call, useEngine, type Row, type ShareMount } from "./store";
 import ShareFolders from "./ShareFolders.vue";
+import RegistryAccounts from "./RegistryAccounts.vue";
 import PullConnection from "./PullConnection.vue";
 import ComposeEditor from "./ComposeEditor.vue";
 type Project = {
@@ -612,7 +613,10 @@ function download() {
             <div class="actions options">
               <label class="check"
                 ><input type="checkbox" v-model="pull" />重新拉取镜像</label
-              ><PullConnection v-model="proxy" />
+              ><PullConnection v-model="proxy" /><RegistryAccounts
+                v-if="store.data?.RegistryAuth"
+                :proxy="proxy"
+              />
             </div>
             <small v-if="original"
               >部署将重建容器，仅保存在容器可写层的数据会丢失。请先备份。</small

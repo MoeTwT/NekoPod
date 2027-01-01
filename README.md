@@ -12,6 +12,7 @@
 
 - DSM HTTPS 管理员登录，查看引擎状态、容器、镜像、网络及命名卷。
 - [镜像仓库](docs/USER_GUIDE.md)可搜索 Docker Hub、Quay.io 公开镜像，选择标签或摘要，查看后台拉取状态并取消任务。
+- [私有仓库登录](docs/USER_GUIDE.md#私有仓库登录)支持凭据更新、退出和按完整地址拉取，原生 Compose 部署时复用登录。
 - [镜像拉取代理](docs/PROXY.md) 支持 HTTP、HTTPS、SOCKS5 和 SOCKS5h，可按项目和仓库匹配、测试和切换备用连接。
 - 通过「容器 → 编辑配置」[预览变更并重建](docs/USER_GUIDE.md)，支持独立容器和 Pod 成员。代理设置在「镜像 → 拉取镜像」按钮旁。
 - 新建容器支持内存限制、CPU 权重、TCP 端口、命名卷、环境变量和启动参数。
@@ -22,7 +23,7 @@
 - [只读 MCP](docs/MCP.md) 支持限时授权、查询汇总和即时撤销。
 - [Compose 项目](docs/COMPOSE.md) 支持多文件编辑、校验、部署、启停、日志和版本回退。容器也支持 CPU 绑核。
 
-Docker 迁移、私有仓库登录、容器运行时代理、内置 AI、MCP 写操作、备份、自动更新和其他机型仍在开发计划中。功能边界见[需求清单](docs/REQUIREMENTS.md)。
+Docker 迁移、容器运行时代理、内置 AI、MCP 写操作、备份、自动更新和其他机型仍在开发计划中。功能边界见[需求清单](docs/REQUIREMENTS.md)。
 
 ## 开发
 
