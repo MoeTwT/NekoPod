@@ -38,7 +38,18 @@ func valid(env func(string) string) bool {
 }
 func main() {
 	fmt.Print("Content-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
-	if !valid(os.Getenv) {
+	query := os.Getenv("QUERY_STRING")
+	machine := query == "view=mcp"
+	if !machine && query != "" && query != "view=grants" {
+		reject(400)
+		return
+	}
+	if machine {
+		if os.Getenv("REQUEST_METHOD") != "POST" || os.Getenv("HTTPS") != "on" && os.Getenv("REQUEST_SCHEME") != "https" || os.Getenv("HTTP_ORIGIN") != "" || os.Getenv("HTTP_COOKIE") != "" || os.Getenv("CONTENT_LENGTH") != "0" {
+			reject(403)
+			return
+		}
+	} else if !valid(os.Getenv) || os.Getenv("HTTP_X_NEKOPOD_TOKEN") != "" {
 		reject(403)
 		return
 	}
@@ -46,6 +57,13 @@ func main() {
 	defer cancel()
 	if _, e := os.Stat("/var/packages/NekoPod/var/active"); e != nil {
 		reject(503)
+		return
+	}
+	cl := http.Client{Timeout: 100 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", engine.Socket)
+	}}}
+	if machine {
+		summary(&cl)
 		return
 	}
 	if !authorized(ctx) {
@@ -62,9 +80,10 @@ func main() {
 		reject(400)
 		return
 	}
-	cl := http.Client{Timeout: 100 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, "unix", engine.Socket)
-	}}}
+	if query == "view=grants" {
+		grantAPI(b)
+		return
+	}
 	res, e := cl.Post("http://local/", "application/json", bytes.NewReader(b))
 	if e != nil {
 		reject(503)
