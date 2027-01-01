@@ -50,3 +50,42 @@
 - 421 表示来源校验失败，检查浏览器 Origin、实际代理 IP、HTTPS 协议及 Host。不要关闭同源保护。
 
 可信代理仅用于识别 HTTPS 入口。仍需 DSM 管理员会话和同源校验，MCP 仍需独立密钥。此配置只影响 NekoPod，不更改其他套件。
+
+## 同步更新本机管理程序
+
+0.5.0 至 0.6.1 的原生版本使用相同的运行时布局。更新 SPK 后若代理、共享目录或项目功能缺失，请检查本机管理程序。首次安装请用上面的完整流程。下列步骤仅适用于原生 0.5.0、0.5.1 或 0.6.0 升级到 0.6.1，且引擎运行时、策略和脚本未另行修改。
+
+1. 先备份项目与持久数据。确认没有正在执行的 NekoPod 操作，关闭套件窗口。请从可信发布页 SHA256SUMS 取得与 SPK 配套的 NekoPod-engine.tar.gz 摘要，将它赋给 root 会话中的 EXPECTED。
+2. 检查下列命令和路径。只提取经校验的 helper，保留旧文件并重启 NekoPod 管理服务。不会自动迁移引擎和卷。
+
+```sh
+(
+  set -eu
+  umask 077
+  test "$(id -u)" = 0
+  test "${#EXPECTED}" = 64
+  case "$EXPECTED" in *[!a-f0-9]*) exit 1;; esac
+  base=$(dirname "$(readlink -f /usr/local/bin/nekopod)")
+  echo "$base" | grep -Eq '^/volume[0-9]+/@NekoPod$'
+  cd "$base"
+  test "$(stat -c '%u:%a' .)" = 0:700
+  work=$(mktemp -d .upgrade.XXXXXXXX)
+  cp /var/packages/NekoPod/target/share/NekoPod-engine.tar.gz "$work/engine.tar.gz"
+  echo "$EXPECTED  $work/engine.tar.gz" | sha256sum -c -
+  tar -xzOf "$work/engine.tar.gz" ./helper > "$work/new"
+  test -s "$work/new"
+  chmod 700 "$work/new"
+  cp -p helper "$work/previous"
+  echo "Backup $base/$work/previous"
+  mv "$work/new" helper
+  if ! systemctl restart nekopod-helper; then
+    cp -p "$work/previous" "$work/restore"
+    mv "$work/restore" helper
+    systemctl restart nekopod-helper
+    exit 1
+  fi
+  rm "$work/engine.tar.gz"
+)
+```
+
+3. 确认服务保持运行，重新打开套件验证。若异常，请先停止操作，使用上述私有目录下的 previous 恢复原程序并重启管理服务。升级不会默认开放任何 [NAS 目录](SHARES.md)。

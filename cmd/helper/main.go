@@ -72,6 +72,9 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 		args, e = q.Args()
 		if e == nil && q.Action == "create" {
 			e = engine.DetectLimits().Check(q)
+			if e == nil {
+				e = shares.check(q.Shares)
+			}
 		}
 		if e == nil {
 			var extra []string

@@ -1,0 +1,18 @@
+name: Build NekoPod preview
+description: Test the native SPK and stage verified release assets
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with: {node-version: '24'}
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with: {go-version-file: tools/mcp/go.mod, cache: false}
+    - name: Install packaging dependencies
+      shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y podman imagemagick zip
+    - name: Build and verify native package
+      shell: bash
+      run: ./build.sh && ./tests/package.sh
+    - name: Cross-compile MCP and check source archives, licenses and checksums
+      shell: bash
+      run: ./build/mcp.sh && python3 build/distribution.py

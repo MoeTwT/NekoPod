@@ -18,7 +18,7 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal)" && go vet ./... && go test -race ./...
       - run: |
           for f in runtime/{install,remove,prepare,nekopod,xtables} package/scripts/*; do sh -n "$f"; done
-          for f in build.sh build/{compile.sh,xtables.sh,runtime.sh,podman} tests/package.sh; do bash -n "$f"; done
+          for f in build.sh build/{compile.sh,xtables.sh,runtime.sh,podman} tests/package.sh tests/publish.sh build/mcp.sh build/publish.sh; do bash -n "$f"; done
   mcp:
     runs-on: ubuntu-latest
     defaults:
@@ -43,14 +43,94 @@ jobs:
     needs: [go, web, mcp]
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request'
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: {node-version: '24'}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: '1.26.x', cache: false}
-      - name: Install packaging dependencies
-        run: sudo apt-get update -qq && sudo apt-get install -y podman imagemagick
-      - run: ./build.sh && ./tests/package.sh
+      - uses: ./.github/actions/package
+      - name: Test failure and recovery paths without credentials
+        run: ./tests/publish.sh
+
+  tag:
+    needs: package
+    if: github.repository == 'MoeTwT/NekoPod' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: nekopod-tag
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          [[ "$version" =~ ^0\.[0-9]+\.[0-9]+-[0-9]{4}$ ]]
+          tag="v$version"
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) != "$GITHUB_SHA" ]]; then
+            echo "Superseded main commit"
+            exit 0
+          fi
+          matches=$(gh api "$repo/git/matching-refs/tags/$tag")
+          existing=$(jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref==$ref) | .object.sha' <<<"$matches")
+          if [[ -z "$existing" ]]; then
+            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+          elif [[ "$existing" != "$GITHUB_SHA" ]]; then
+            echo "Version already tagged on another commit. Skipping publication."
+            exit 0
+          fi
+          [[ $(gh api "$repo/git/ref/tags/$tag" --jq .object.sha) == "$GITHUB_SHA" ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # Tags created with GITHUB_TOKEN do not trigger a second push workflow.
+  # Check out the tag explicitly and build all attachments without write access.
+  tagged-package:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.tag.outputs.tag }}
+          persist-credentials: false
+      - name: Confirm tag, version and tested commit
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "v$(cat VERSION)" = "$TAG"
+      - uses: ./.github/actions/package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-preview-${{ github.sha }}
+          path: dist/release/
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    needs: [tag, tagged-package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: nekopod-publish-${{ needs.tag.outputs.tag }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-preview-${{ github.sha }}
+          path: dist/release
+      - name: Verify draft downloads and publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: ./build/publish.sh

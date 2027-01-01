@@ -31,6 +31,9 @@ func checkBinding(p engine.Binding) error {
 }
 func preflight(owner string, s engine.Snapshot, p compose.Plan) error {
 	for _, v := range p.Services {
+		if e := shares.check(v.Request.Shares); e != nil {
+			return fmt.Errorf("%s: %w", v.Name, e)
+		}
 		if e := s.Limits.Check(v.Request); e != nil {
 			return fmt.Errorf("%s: %w", v.Name, e)
 		}

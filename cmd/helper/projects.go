@@ -116,6 +116,8 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	if !strings.HasPrefix(q.Action, "project-") {
 		switch q.Action {
+		case "share-list":
+			return shares.list()
 		case "activity":
 			return engine.Activity(ctx)
 		case "status", "logs", "stats":
@@ -196,10 +198,11 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			CPUSet                      string
 			CPUMilli, PidsLimit, Memory int
 			Mounts                      []string
+			Shares                      []engine.ShareMount
 		}
 		var out []preview
 		for _, s := range p.Services {
-			v := preview{Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
+			v := preview{Shares: s.Request.Shares, Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
 			for _, m := range s.Request.Managed.Mounts {
 				v.Mounts = append(v.Mounts, m.Path)
 			}
