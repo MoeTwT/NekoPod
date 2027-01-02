@@ -169,16 +169,18 @@ const catalog = ref(false),
   transferBusy = ref(false),
   transferring = ref(""),
   dismissedTransfer = ref(""),
-  lastPullRoute = ref("");
+  retryingPull = ref(false);
+// Older helpers cannot replay a job. Never store a proxy URL on disk.
+let legacyPull: { id: string; proxy: string } | undefined;
 const browsing = computed(
   () => page.value === "Images" && catalog.value && store.data?.RegistrySearch,
 );
 const browser = ref<InstanceType<typeof Registry>>();
-async function browseSite(host: string, route: string) {
+async function browseSite(host: string, route: string, isPublic = false) {
   catalogProxy.value = route;
   catalog.value = true;
   await nextTick();
-  browser.value?.browse(host);
+  browser.value?.browse(host, isPublic);
 }
 function localImages() {
   catalog.value = false;
@@ -193,8 +195,10 @@ async function startDownload(image: string, proxy = catalogProxy.value) {
     Image: image,
     Proxy: proxy,
   });
-  // Don't retain a temporary URL or silently retry it over a different route.
-  lastPullRoute.value = !proxy || proxy.startsWith("@") ? proxy : "@";
+  legacyPull = store.data?.ImageRetry ? undefined : { id: transfer.ID, proxy };
+  await showTransfer(transfer);
+}
+async function showTransfer(transfer: Transfer) {
   catalog.value = false;
   query.value = "";
   startingTransfer.value = transfer;
@@ -276,8 +280,20 @@ const pullImage = computed(() => {
   if (!/[:@]/.test(path)) path += ":latest";
   return domain + "/" + path;
 });
-function retryPull(image: string, id: string) {
-  fromRegistry(image, id === transferID.value ? lastPullRoute.value : "");
+async function retryPull(image: string, id: string) {
+  if (transferBusy.value || retryingPull.value) throw Error("已有镜像正在传输");
+  retryingPull.value = true;
+  try {
+    if (store.data?.ImageRetry) {
+      await showTransfer(await call({ Action: "image-pull-retry", Job: id }));
+    } else if (legacyPull?.id === id) {
+      await startDownload(image, legacyPull.proxy);
+    } else {
+      throw Error("旧版管理服务无法恢复原连接，请从「拉取镜像」重新指定");
+    }
+  } finally {
+    retryingPull.value = false;
+  }
 }
 function transferStarted(id: string) {
   transferID.value = id;
@@ -759,7 +775,7 @@ async function submit() {
         /><button
           v-if="store.data && add"
           class="primary"
-          :disabled="add === 'pull' && transferBusy"
+          :disabled="add === 'pull' && (transferBusy || retryingPull)"
           @click="open(add)"
         >
           <component :is="add === 'pull' ? ArrowDownToLine : Plus" />{{
@@ -1082,7 +1098,7 @@ async function submit() {
                   @dismiss="dismissedTransfer = $event"
                   @busy="transferBusy = $event"
                   @visible="transferring = $event"
-                  @retry="retryPull"
+                  :retry="retryPull"
                 />
                 <tbody>
                   <tr v-for="r in rows" :key="r.Id || r.Name">

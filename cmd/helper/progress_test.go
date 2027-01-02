@@ -51,7 +51,7 @@ func TestTaskProgress(t *testing.T) {
 		t.Fatal("missing completed layer or stale bytes", v)
 	}
 	p.transfer(engine.TransferProgress{Stage: "retry"})
-	if v := snapshot(); v.Unit != "" || v.Total != 0 || v.MeasuredLayers != 0 {
+	if v := snapshot(); v.Unit != "" || v.Total != 0 || v.MeasuredLayers != 0 || len(v.Layers) != 0 {
 		t.Fatal("stale bytes on retry", v)
 	}
 	a.Cached = true
@@ -63,8 +63,56 @@ func TestTaskProgress(t *testing.T) {
 	p.finish("部署完成")
 	step(ctx, "迟到")
 	p.transfer(a)
-	if v := snapshot(); v.Stage != "部署完成" || v.Total != 0 {
+	if v := snapshot(); v.Stage != "部署完成" || v.Total != 0 || len(v.Layers) != 0 {
 		t.Fatal("changed after finish", v)
+	}
+}
+
+func TestLayerSamplesSurviveTransferFailure(t *testing.T) {
+	p := newTaskProgress("准备")
+	snapshot := func() progressView {
+		t.Helper()
+		var v progressView
+		b, err := json.Marshal(p)
+		if err != nil || json.Unmarshal(b, &v) != nil {
+			t.Fatal("invalid progress", err)
+		}
+		return v
+	}
+	a := engine.TransferProgress{Stage: "layers", Layer: "bbbbbbbbbbbb", Current: 3, Total: 7}
+	b := engine.TransferProgress{Stage: "layers", Layer: "aaaaaaaaaaaa", Current: 5, Total: 8}
+	p.transfer(a)
+	p.transfer(b)
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "cccccccccccc", Done: true, Cached: true})
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "dddddddddddd"})
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "invalid", Total: 5})
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: b.Layer, Done: true})
+	a.Current = 4
+	p.transfer(a)
+	p.finish("传输失败")
+	p.transfer(engine.TransferProgress{Stage: "retry"})
+	v := snapshot()
+	if v.Stage != "传输失败" || v.Unit != "bytes" || v.Current != 12 || v.Total != 15 || v.MeasuredLayers != 2 {
+		t.Fatal("lost final measured progress", v)
+	}
+	if len(v.Layers) != 4 || v.Layers[0].Layer != a.Layer || v.Layers[0].Current != 4 ||
+		v.Layers[1].Layer != b.Layer || !v.Layers[1].Done || v.Layers[1].Current != 8 ||
+		!v.Layers[2].Cached || v.Layers[3].Total != 0 {
+		t.Fatal("incorrect final layer samples", v.Layers)
+	}
+}
+
+func TestBoundedLayerSnapshots(t *testing.T) {
+	p := newTaskProgress("准备")
+	for i := range maxTaskLayers + 2 {
+		p.transfer(engine.TransferProgress{Stage: "layers", Layer: fmt.Sprintf("%012x", i), Current: 1, Total: 2})
+	}
+	p.transfer(engine.TransferProgress{Stage: "config"})
+	p.finish("传输失败")
+	var v progressView
+	b, err := json.Marshal(p)
+	if err != nil || json.Unmarshal(b, &v) != nil || len(v.Layers) != maxTaskLayers || v.Total != 0 {
+		t.Fatal("expected bounded per-layer samples without a stale byte counter in the config phase")
 	}
 }
 

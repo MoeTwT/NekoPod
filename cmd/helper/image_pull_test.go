@@ -126,3 +126,81 @@ func TestShortPullThenCreate(t *testing.T) {
 		}
 	}
 }
+
+func TestPullReplay(t *testing.T) {
+	const image = "docker.io/library/sample@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const endpoint = "http://proxy.example:8080"
+	policy := proxy.Policy{View: proxy.View{Profiles: []proxy.Profile{{Name: "saved", Endpoint: endpoint, Default: true, Timeout: 35}}}}
+	for _, choice := range []string{"", "@direct", "@saved", "http://temporary.example:9090"} {
+		t.Run(choice, func(t *testing.T) {
+			var tracker transferTracker
+			var l lane
+			var requests []engine.Request
+			run := func(ctx context.Context, q engine.Request) (any, error) {
+				requests = append(requests, q)
+				if len(requests) == 1 {
+					return nil, context.DeadlineExceeded
+				}
+				return "ok", nil
+			}
+			job, err := tracker.start(&l, policy, image, choice, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-tracker.done
+			state := tracker.status()
+			raw, _ := json.Marshal(state)
+			if !strings.Contains(state.Error, "超时") || strings.Contains(string(raw), "example:") {
+				t.Fatal("timeout not classified or proxy leaked")
+			}
+			if _, err = tracker.retry(&l, policy, "stale", run); err == nil {
+				t.Fatal("stale retry")
+			}
+			if choice == "@saved" {
+				if _, err = tracker.retry(&l, proxy.Policy{}, job.ID, run); err == nil {
+					t.Fatal("removed profile silently switched connection")
+				}
+			}
+			next, err := tracker.retry(&l, policy, job.ID, run)
+			if err != nil || next.ID == job.ID {
+				t.Fatal(err)
+			}
+			<-tracker.done
+			if len(requests) != 2 || requests[0].Image != image || requests[1].Image != image || requests[0].Proxy != requests[1].Proxy || tracker.retryChoice != "" || tracker.expiry != nil {
+				t.Fatal("retry changed target, connection, or retained transient data")
+			}
+			if _, err = tracker.retry(&l, policy, next.ID, run); err == nil {
+				t.Fatal("successful pull retried")
+			}
+		})
+	}
+}
+func TestRejectExpiredOrPushRetry(t *testing.T) {
+	var tracker transferTracker
+	var l lane
+	run := func(context.Context, engine.Request) (any, error) { return nil, errors.New("failed") }
+	j, err := tracker.start(&l, proxy.Policy{}, "example/demo", "http://temporary.example:9000", run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-tracker.done
+	tracker.expiry.Stop()
+	tracker.expireTemporary(j.ID)
+	if _, err = tracker.retry(&l, proxy.Policy{}, j.ID, run); err == nil {
+		t.Fatal("expired temporary proxy retried")
+	}
+	tracker.current = imageTransfer{ID: "push", Done: true, Push: true, Error: "failed"}
+	tracker.retryChoice = ""
+	if _, err = tracker.retry(&l, proxy.Policy{}, "push", run); err == nil {
+		t.Fatal("push retried")
+	}
+	for _, q := range []projectRequest{
+		{Job: "push", Request: engine.Request{Action: "image-pull-retry", Image: "example/demo"}},
+		{Job: "push", Request: engine.Request{Action: "image-pull-retry", Proxy: "@direct"}},
+		{Request: engine.Request{Action: "image-pull-retry"}},
+	} {
+		if _, err = route(context.Background(), q); !errors.Is(err, engine.ErrInvalid) {
+			t.Fatal("unexpected replay parameters accepted")
+		}
+	}
+}

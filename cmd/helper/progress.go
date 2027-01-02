@@ -22,14 +22,23 @@ type progressView struct {
 	Logs             []string
 	Current, Total   int64
 	Started, Updated int64
-	MeasuredLayers   int `json:",omitempty"`
+	MeasuredLayers   int         `json:",omitempty"`
+	Layers           []layerView `json:",omitempty"`
+}
+
+type layerView struct {
+	Layer          string
+	Current, Total int64
+	Done, Cached   bool
 }
 
 type taskProgress struct {
 	mu       sync.Mutex
 	view     progressView
 	finished bool
-	layers   map[string]engine.TransferProgress
+	// Offsets preserve first-seen order across repeated Podman redraws.
+	layers       map[string]int
+	transferring bool
 }
 
 type taskProgressKey struct{}
@@ -47,8 +56,11 @@ func (p *taskProgress) MarshalJSON() ([]byte, error) {
 	// per poll, not on every redraw. Future layers and cache hits have no
 	// measured size, so this is never a whole-image percentage.
 	view := p.view
+	if !p.transferring {
+		return json.Marshal(view)
+	}
 	var active string
-	for _, layer := range p.layers {
+	for _, layer := range view.Layers {
 		if layer.Cached || layer.Total == 0 {
 			continue
 		}
@@ -64,6 +76,11 @@ func (p *taskProgress) MarshalJSON() ([]byte, error) {
 		return json.Marshal(p.view)
 	}
 	view.Unit = "bytes"
+	if p.finished {
+		// A failed or canceled transfer keeps its last measured samples,
+		// without replacing its final status with a running stage.
+		return json.Marshal(view)
+	}
 	if view.MeasuredLayers == 1 {
 		view.Stage = "传输镜像层 " + active
 	} else {
@@ -102,13 +119,19 @@ func (p *taskProgress) setStage(stage string, finish bool) {
 		return
 	}
 	p.finished = finish
-	p.phase(stage)
+	if !finish {
+		p.resetLayers()
+	}
+	p.recordStage(stage)
 }
 
-// phase and log run with the task lock held. A retry, another image or
-// a different step invalidates all previously observed layers.
-func (p *taskProgress) phase(stage string) {
+func (p *taskProgress) resetLayers() {
 	clear(p.layers)
+	p.view.Layers = nil
+	p.transferring = false
+}
+
+func (p *taskProgress) recordStage(stage string) {
 	if p.view.Stage != stage {
 		p.log(stage)
 	}
@@ -131,15 +154,20 @@ func (p *taskProgress) transfer(v engine.TransferProgress) {
 	}
 	switch v.Stage {
 	case "connecting":
-		p.phase("连接镜像仓库")
+		p.resetLayers()
+		p.recordStage("连接镜像仓库")
 	case "signatures":
-		p.phase("读取镜像签名")
+		p.resetLayers()
+		p.recordStage("读取镜像签名")
 	case "config":
-		p.phase("复制镜像配置")
+		p.transferring = false
+		p.recordStage("复制镜像配置")
 	case "manifest":
-		p.phase("写入镜像清单")
+		p.transferring = false
+		p.recordStage("写入镜像清单")
 	case "retry":
-		p.phase("传输失败，正在重试")
+		p.resetLayers()
+		p.recordStage("传输失败，正在重试")
 	case "layers":
 		if layerID.MatchString(v.Layer) && v.Current >= 0 && v.Total >= v.Current && v.Total <= (1<<63-1)/maxTaskLayers {
 			p.layer(v)
@@ -149,16 +177,23 @@ func (p *taskProgress) transfer(v engine.TransferProgress) {
 
 func (p *taskProgress) layer(v engine.TransferProgress) {
 	if p.layers == nil {
-		p.layers = make(map[string]engine.TransferProgress)
+		p.layers = make(map[string]int)
 	}
-	prev, seen := p.layers[v.Layer]
-	if prev.Done || (!seen && len(p.layers) >= maxTaskLayers) {
-		return
+	index, seen := p.layers[v.Layer]
+	if !seen {
+		if len(p.layers) >= maxTaskLayers {
+			return
+		}
+		index = len(p.view.Layers)
+		p.layers[v.Layer] = index
+		p.view.Layers = append(p.view.Layers, layerView{})
 	}
+	prev := &p.view.Layers[index]
 	// A name-only redraw tells us nothing new about a measured layer.
-	if seen && !v.Done && v.Total == 0 {
+	if prev.Done || (seen && !v.Done && v.Total == 0) {
 		return
 	}
+	p.transferring = true
 	p.view.Stage = "处理镜像层"
 	p.view.Updated = time.Now().Unix()
 	label := "镜像层 " + v.Layer
@@ -174,5 +209,5 @@ func (p *taskProgress) layer(v engine.TransferProgress) {
 	} else if !seen {
 		p.log("传输" + label)
 	}
-	p.layers[v.Layer] = v
+	*prev = layerView{Layer: v.Layer, Current: v.Current, Total: v.Total, Done: v.Done, Cached: v.Cached}
 }

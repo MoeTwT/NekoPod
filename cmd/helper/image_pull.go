@@ -27,6 +27,10 @@ type transferTracker struct {
 	current imageTransfer
 	cancel  context.CancelFunc
 	done    chan struct{}
+	// Only the last unsuccessful pull may be replayed. Keep the original
+	// selector out of status, history, and persistent storage.
+	retryChoice string
+	expiry      *time.Timer
 }
 
 var transfers transferTracker
@@ -80,13 +84,40 @@ func (t *transferTracker) start(l *lane, policy proxy.Policy, image, choice stri
 	if err != nil {
 		return imageTransfer{}, err
 	}
-	if _, e := policy.Route(choice, image, ""); e != nil {
-		return imageTransfer{}, e
-	}
 	if !l.write.TryLock() {
 		return imageTransfer{}, errors.New("当前引擎有任务正在执行，请稍后重试")
 	}
-	return t.launch(l, imageTransfer{Image: image}, func(ctx context.Context) (string, error) {
+	return t.beginPull(l, policy, image, choice, run)
+}
+
+// Check the task after acquiring the writer, so two tabs cannot both replay
+// the same failure or change the destination of a temporary connection.
+func (t *transferTracker) retry(l *lane, policy proxy.Policy, id string, run func(context.Context, engine.Request) (any, error)) (imageTransfer, error) {
+	if !l.write.TryLock() {
+		return imageTransfer{}, errors.New("当前引擎有任务正在执行，请稍后重试")
+	}
+	t.mu.Lock()
+	prev, choice := t.current, t.retryChoice
+	t.mu.Unlock()
+	if id == "" || prev.ID != id || !prev.Done || prev.Push || (!prev.Canceled && prev.Error == "") {
+		l.write.Unlock()
+		return imageTransfer{}, errors.New("拉取任务已变化，请刷新镜像列表")
+	}
+	if choice == "@" {
+		l.write.Unlock()
+		return imageTransfer{}, errors.New("临时代理已过期，请从「拉取镜像」重新填写")
+	}
+	return t.beginPull(l, policy, prev.Image, choice, run)
+}
+
+// Caller holds l.write. Resolve saved profiles again; never retain a copy
+// of the account or fall back to a different connection if it was removed.
+func (t *transferTracker) beginPull(l *lane, policy proxy.Policy, image, choice string, run func(context.Context, engine.Request) (any, error)) (imageTransfer, error) {
+	if _, e := policy.Route(choice, image, ""); e != nil {
+		l.write.Unlock()
+		return imageTransfer{}, e
+	}
+	return t.launch(l, imageTransfer{Image: image}, choice, func(ctx context.Context) (string, error) {
 		v, e := pull(ctx, run, policy, image, choice, "")
 		id, _ := v.(string)
 		return strings.TrimPrefix(id, "sha256:"), e
@@ -94,7 +125,7 @@ func (t *transferTracker) start(l *lane, policy proxy.Policy, image, choice stri
 }
 
 // launch takes ownership of the lane's write lock until the worker exits.
-func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Context) (string, error)) imageTransfer {
+func (t *transferTracker) launch(l *lane, j imageTransfer, choice string, work func(context.Context) (string, error)) imageTransfer {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	j.ID = token()
 	j.Progress = newTaskProgress("准备连接仓库")
@@ -105,6 +136,11 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 	history.add(j.ID, action, j.Image, "running", j.Progress)
 	done := make(chan struct{})
 	t.mu.Lock()
+	if t.expiry != nil {
+		t.expiry.Stop()
+		t.expiry = nil
+	}
+	t.retryChoice = ""
 	t.current, t.cancel, t.done = j, cancel, done
 	t.mu.Unlock()
 	go func(job imageTransfer) {
@@ -129,7 +165,7 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 				if errors.Is(e, engine.ErrAuthFile) || errors.Is(e, engine.ErrPushDigest) {
 					job.Error = e.Error()
 				}
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(e, context.DeadlineExceeded):
 				job.Error = "拉取超时，请检查网络后重试"
 			case errors.Is(e, engine.ErrRegistryAuth), errors.Is(e, engine.ErrAuthFile):
 				job.Error = e.Error()
@@ -158,8 +194,24 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 		t.mu.Lock()
 		history.finish(job.ID, job.Error != "", job.Canceled)
 		t.current = job
+		if !job.Push && (job.Error != "" || job.Canceled) {
+			t.retryChoice = choice
+			if choice != "" && !strings.HasPrefix(choice, "@") {
+				id := job.ID
+				t.expiry = time.AfterFunc(20*time.Minute, func() { t.expireTemporary(id) })
+			}
+		}
 		t.cancel = nil
 		t.mu.Unlock()
 	}(j)
 	return j
+}
+
+func (t *transferTracker) expireTemporary(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current.ID == id && t.expiry != nil {
+		t.retryChoice = "@"
+		t.expiry = nil
+	}
 }

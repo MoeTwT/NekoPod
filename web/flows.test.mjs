@@ -166,7 +166,7 @@ const mock = {
           if (b.Targets.includes(m.Id)) m.Connected = a === "network-connect";
         return r.fulfill({ json: { Changed: b.Targets.length } });
       }
-      if (a === "image-pull")
+      if (a === "image-pull" || a === "image-pull-retry")
         mock[
           status.RegistryPush ? "image-transfer-status" : "image-pull-status"
         ] = mock[a];
@@ -212,7 +212,7 @@ const mock = {
     open = () => p.goto("https://nekopod.test/index.html");
   const bar = p.getByRole("progressbar", { name: "任务进度" }),
     transfer = p.locator(".image-table tbody.transfer"),
-    transferBar = transfer.getByRole("progressbar"),
+    transferBar = transfer.getByRole("progressbar", { name: "任务进度" }),
     transferLogs = transfer.getByRole("button", { name: "任务日志" }),
     log = p.locator(".task-log"),
     imageName = p.getByLabel("完整镜像地址"),
@@ -621,6 +621,37 @@ const mock = {
       "registry retry, shared download, tag selection and manual fallback OK",
     );
 
+    status.RegistryAuth = status.PrivateCatalog = true;
+    mock["registry-accounts"] = { Hosts: [], Revision: "r0" };
+    await open();
+    await click("镜像");
+    await click("仓库设置");
+    const settings = p.getByRole("dialog", { name: "仓库设置" });
+    const hub = settings.locator(".site").filter({ hasText: "Docker Hub" });
+    const quay = settings.locator(".site").filter({ hasText: "Quay.io" });
+    await settings.getByText("匿名").first().waitFor();
+    assert.equal(await settings.getByText("匿名").count(), 2);
+    await hub.getByRole("button", { name: "登录" }).click();
+    assert.equal(await p.getByLabel("仓库地址").inputValue(), "docker.io");
+    await click("返回列表");
+    await quay.getByRole("button", { name: "选用" }).click();
+    await p
+      .locator(".sources .trigger")
+      .filter({ hasText: "Quay.io" })
+      .waitFor();
+    assert.ok(!checks.some((b) => b.Action === "registry-catalog"));
+    mock["registry-accounts"] = {
+      Hosts: ["docker.io", "registry.example"],
+      Revision: "r1",
+    };
+    await click("仓库设置");
+    await settings.getByText("私有仓库").waitFor();
+    assert.equal(await hub.count(), 1);
+    assert.equal(await settings.getByText("已登录").count(), 2);
+    await click("关闭仓库设置");
+    status.RegistryAuth = status.PrivateCatalog = false;
+    console.log("built-in registry selection, login and duplicate handling OK");
+
     const reference = "docker.io/example/player:latest";
     const pull = async (ID, message) => {
       mock["image-pull"] = {
@@ -629,7 +660,8 @@ const mock = {
         Done: false,
         Progress: task("连接仓库", message),
       };
-      await startPull();
+      if (ID === "pull-1") await startPull();
+      else await click("重新拉取");
       await transferLogs.waitFor();
       assert.equal(await transferLogs.getAttribute("aria-expanded"), "false");
       await transferLogs.click();
@@ -677,6 +709,18 @@ const mock = {
     await transfer.getByText(/当前层/).waitFor();
     Object.assign(mock["image-transfer-status"].Progress, {
       MeasuredLayers: 3,
+      Layers: [
+        { Layer: "a".repeat(12), Current: 1048576, Total: 4194304 },
+        { Layer: "b".repeat(12), Current: 1048576, Total: 1048576, Done: true },
+        { Layer: "c".repeat(12), Current: 1048576, Total: 1048576, Done: true },
+        {
+          Layer: "d".repeat(12),
+          Current: 0,
+          Total: 0,
+          Done: true,
+          Cached: true,
+        },
+      ],
       Current: 3145728,
       Total: 6291456,
     });
@@ -686,6 +730,12 @@ const mock = {
     assert.equal(await transferLogs.getAttribute("aria-expanded"), "false");
     await transferLogs.click();
     await transfer.getByText(/下载镜像层 a+/).waitFor();
+    const layerBar = transfer.getByRole("progressbar", {
+      name: "镜像层 aaaaaaaaaaaa",
+    });
+    assert.equal(await layerBar.evaluate((el) => el.position), 0.25);
+    assert.equal(await transfer.locator(".layers li").count(), 4);
+    await transfer.getByText("已复用").waitFor();
     assert.equal(
       await transfer
         .locator(".task-log")
@@ -699,10 +749,34 @@ const mock = {
       checks.find((b) => b.Action === "image-transfer-cancel").Job,
       "pull-1",
     );
-    await click("重新拉取");
-    assert.equal(await imageName.inputValue(), reference);
+    assert.equal(await layerBar.evaluate((el) => el.position), 0.25);
     assert.equal(pulls().filter((b) => b.Image === reference).length, 1);
     await pull("pull-2", "重新连接");
+    assert.equal(await pullDialog.count(), 0);
+    assert.equal(pulls().filter((b) => b.Image === reference).length, 2);
+    // A refreshed page uses the helper's original task, never a fresh default route.
+    status.ImageRetry = true;
+    mock["image-transfer-status"] = {
+      ...mock["image-transfer-status"],
+      Done: true,
+      Error: "拉取超时",
+    };
+    mock["image-pull-retry"] = {
+      ID: "pull-3",
+      Image: reference,
+      Done: false,
+      Progress: task("重新连接", "重新连接"),
+    };
+    await open();
+    await click("镜像");
+    await click("重新拉取");
+    await click("任务日志");
+    await transfer.getByText("重新连接", { exact: true }).first().waitFor();
+    assert.deepEqual(
+      checks.filter((b) => b.Action === "image-pull-retry"),
+      [{ Action: "image-pull-retry", Job: "pull-2" }],
+    );
+    assert.equal(await pullDialog.count(), 0);
 
     // Completion while this view is unmounted must refresh the image list.
     await click("容器");

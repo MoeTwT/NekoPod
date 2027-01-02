@@ -151,10 +151,16 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			return engine.ImagePorts(ctx, q.Target)
 		case "image-push":
 			return transfers.startPush(l, q)
-		case "image-pull":
+		case "image-pull", "image-pull-retry":
+			if q.Action == "image-pull-retry" && (q.Job == "" || q.Image != "" || q.Proxy != "" || q.Target != "") {
+				return nil, engine.ErrInvalid
+			}
 			policy, err := proxies.Read()
 			if err != nil {
 				return nil, err
+			}
+			if q.Action == "image-pull-retry" {
+				return transfers.retry(l, policy, q.Job, local)
 			}
 			return transfers.start(l, policy, q.Image, q.Proxy, local)
 		case "image-pull-status", "image-transfer-status":

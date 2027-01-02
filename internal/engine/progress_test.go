@@ -96,6 +96,10 @@ printf '\nCopying blob 1234567890ab done | \n' >&2
 	if _, e := RunRegistry(ctx, []string{"HTTP_PROXY=http://proxy.example"}, args, host, user, secret, ""); e == nil || e.Error() != "manifest unknown" {
 		t.Fatal("lost safe classification behind proxy", e)
 	}
+	run("echo 'Error: upstream private details: i/o timeout' >&2;exit 1")
+	if out, e := RunRegistry(ctx, []string{"HTTP_PROXY=http://proxy.example"}, args, host, user, secret, ""); out != "" || e != context.DeadlineExceeded {
+		t.Fatal("timeout classification or unsafe error", e)
+	}
 	run("exit 1")
 	if out, e := pull(ctx); out != "" || e == nil || strings.Contains(e.Error(), "auth") || !slices.Equal(got, expected) {
 		t.Fatal("unsafe error")

@@ -64,6 +64,7 @@ type Snapshot = Record<Page, Row[]> & {
   PrivateCatalog?: boolean;
   RegistryCA?: boolean;
   RegistryPush?: boolean;
+  ImageRetry?: boolean;
   RuntimeProxy?: boolean;
   TransparentProxy?: boolean;
   ContainerDetails?: boolean;

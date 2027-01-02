@@ -147,7 +147,7 @@ func (t *transferTracker) startPush(l *lane, q projectRequest) (imageTransfer, e
 	}
 	a := routes[0]
 	launch = true
-	return t.launch(l, imageTransfer{Image: dst, Push: true}, func(ctx context.Context) (string, error) {
+	return t.launch(l, imageTransfer{Image: dst, Push: true}, "", func(ctx context.Context) (string, error) {
 		if a.Timeout > 0 {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, a.Timeout)
