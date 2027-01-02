@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import PublishedPorts from "./PublishedPorts.vue";
 import { ref, onMounted } from "vue";
 import { Box, X, ScrollText, ArrowRight } from "@lucide/vue";
-import { call, type Row, type ShareMount } from "./store";
+import { call, containerState, type Row, type ShareMount } from "./store";
 const props = defineProps<{ row: Row }>();
 const emit = defineEmits<{ close: []; logs: [row: Row] }>();
 const dialog = ref<HTMLDialogElement>();
@@ -41,8 +42,9 @@ onMounted(async () => {
       <dt>状态</dt>
       <dd>
         <span class="status" :class="row.State">{{
-          row.Status || row.State
+          containerState(row.State)
         }}</span>
+        <small v-if="row.Status">{{ row.Status }}</small>
       </dd>
       <template v-if="row.Service"
         ><dt>项目服务</dt>
@@ -52,16 +54,7 @@ onMounted(async () => {
       <dd>{{ row.Networks?.join("、") || "—" }}</dd>
       <dt>端口映射</dt>
       <dd>
-        <div
-          class="mapping"
-          v-for="p in row.Ports"
-          :key="p.host_ip + '/' + p.host_port + '/' + p.protocol"
-        >
-          <code>{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }}</code>
-          <ArrowRight />
-          <code>{{ p.container_port }}/{{ p.protocol || "tcp" }}</code>
-        </div>
-        <span v-if="!row.Ports?.length">未发布</span>
+        <PublishedPorts :row="row" detail />
       </dd>
       <template v-if="data">
         <dt>重启策略</dt>

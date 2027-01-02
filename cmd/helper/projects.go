@@ -95,6 +95,7 @@ func saveJSON(path string, r any) error {
 }
 
 type job struct {
+	Progress                *taskProgress `json:",omitempty"`
 	ID, Name, Action, Error string
 	Done                    bool
 }
@@ -120,6 +121,9 @@ func (l *lane) finish(j job, err error) {
 	j.Done = true
 	if err != nil {
 		j.Error = err.Error()
+		j.Progress.finish("操作失败")
+	} else {
+		j.Progress.finish("操作完成")
 	}
 	engine.Audit(j.Action, j.Name, err == nil)
 	l.mu.Lock()
@@ -137,6 +141,8 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			return registryCA(ctx, q)
 		case "registry-accounts":
 			return accounts.List()
+		case "image-ports":
+			return engine.ImagePorts(ctx, q.Target)
 		case "image-push":
 			return transfers.startPush(l, q)
 		case "image-pull":
@@ -201,7 +207,11 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			if e != nil {
 				return nil, e
 			}
-			return pull(ctx, local, p, q.Image, q.Proxy, "")
+			image, e := normalizePull(q.Image)
+			if e != nil {
+				return nil, e
+			}
+			return pull(ctx, local, p, image, q.Proxy, "")
 		}
 		return local(ctx, q.Request)
 	}
@@ -353,7 +363,7 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	if !lifecycleMu.TryRLock() {
 		return nil, errors.New("套件正在切换状态")
 	}
-	j := job{ID: token(), Name: r.Name, Action: q.Action}
+	j := job{Progress: newTaskProgress("检查项目状态"), ID: token(), Name: r.Name, Action: q.Action}
 	l.mu.Lock()
 	l.jobs = append([]job{j}, l.jobs[:min(15, len(l.jobs))]...)
 	l.mu.Unlock()
@@ -363,7 +373,7 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 		defer l.write.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		op := operation{ctx: ctx, path: path, r: r, run: local, policy: policy}
+		op := operation{ctx: j.Progress.attach(ctx), path: path, r: r, run: local, policy: policy}
 		l.finish(j, op.execute(q))
 	}()
 	return j, nil
@@ -450,6 +460,7 @@ func (o *operation) execute(q projectRequest) error {
 		}
 		next = r.Previous
 	}
+	step(o.ctx, "校验项目配置")
 	plan, e := compose.Compile(o.ctx, r.Name, r.Owner, next.Files)
 	if e != nil {
 		return e

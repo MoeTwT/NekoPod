@@ -14,6 +14,7 @@ import (
 var ownerID = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q projectRequest) error {
+	step(o.ctx, "检查端口和挂载目录")
 	if e := preflight(o.r.Owner, s, p); e != nil {
 		return e
 	}
@@ -41,6 +42,7 @@ func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q 
 		}
 		id := local[v.Image]
 		if id == "" || q.Pull {
+			step(o.ctx, "拉取 "+v.Image)
 			result, e := pull(o.ctx, o.run, o.policy, v.Image, q.Proxy, o.r.Name)
 			if e != nil {
 				return fmt.Errorf("拉取 %s 失败: %w", v.Image, e)
@@ -53,6 +55,7 @@ func (o *operation) prepare(s engine.Snapshot, p compose.Plan, next *release, q 
 			}
 		}
 		next.Images[v.Image] = id
+		step(o.ctx, "镜像就绪 "+v.Image)
 	}
 	if pulled {
 		fresh, e := o.snapshot()
@@ -78,6 +81,11 @@ func (o *operation) resources(s engine.Snapshot, p compose.Plan) error {
 				return fmt.Errorf("资源 %s 已被占用，无法接管", name)
 			}
 			return nil
+		}
+		if kind == "network" {
+			step(o.ctx, "创建网络 "+name)
+		} else {
+			step(o.ctx, "创建存储卷 "+name)
 		}
 		_, e := o.request(engine.Request{Action: kind + "-create", Target: name, Managed: &engine.Managed{Owner: o.r.Owner, Project: o.r.Name}})
 		return e
@@ -125,11 +133,13 @@ func (o *operation) control(s engine.Snapshot, p compose.Plan, action string) er
 						return e
 					}
 				}
+				step(o.ctx, "停止 "+c.Service)
 				if e := o.action("stop", c.Id); e != nil {
 					return fmt.Errorf("停止 %s: %w", c.Service, e)
 				}
 			}
 			if action == "down" {
+				step(o.ctx, "移除 "+c.Service)
 				if e := o.action("rm", c.Id); e != nil {
 					return fmt.Errorf("移除 %s: %w", c.Service, e)
 				}
@@ -145,6 +155,7 @@ func (o *operation) control(s engine.Snapshot, p compose.Plan, action string) er
 			if action == "start" && c.State == "paused" {
 				op = "unpause"
 			}
+			step(o.ctx, "启动 "+c.Service)
 			if e := o.action(op, c.Id); e != nil {
 				return fmt.Errorf("启动 %s: %w", c.Service, e)
 			}
@@ -157,6 +168,7 @@ func (o *operation) launch(p compose.Plan, r *release, restore map[string]string
 	for _, v := range p.Services {
 		q := v.Request
 		q.Image = r.Images[v.Image]
+		step(o.ctx, "创建容器 "+v.Name)
 		result, e := o.request(q)
 		if e != nil {
 			return fmt.Errorf("创建 %s: %w", v.Name, e)
@@ -166,9 +178,11 @@ func (o *operation) launch(p compose.Plan, r *release, restore map[string]string
 			return errors.New("无法确认新容器 ID")
 		}
 		if restore == nil || restore[v.Name] == "running" || restore[v.Name] == "paused" {
+			step(o.ctx, "启动 "+v.Name)
 			if e = o.action("start", id); e != nil {
 				return fmt.Errorf("启动 %s: %w", v.Name, e)
 			}
+			step(o.ctx, "已启动 "+v.Name)
 			if restore[v.Name] == "paused" {
 				if e = o.action("pause", id); e != nil {
 					return e
@@ -179,6 +193,7 @@ func (o *operation) launch(p compose.Plan, r *release, restore map[string]string
 	return nil
 }
 func (o *operation) recover(before engine.Snapshot, old, attempt compose.Plan) error {
+	step(o.ctx, "部署失败，正在恢复原配置")
 	s, e := o.snapshot()
 	if e != nil {
 		return e

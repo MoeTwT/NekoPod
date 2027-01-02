@@ -54,7 +54,7 @@ services:
 
 ## 项目目录与配置另存
 
-在「新建项目 → 项目目录（.）→ 浏览」逐级选择 NAS 上的项目文件夹，或切换到「已授权」。首次使用新目录时，可通过 HTTPS [授权项目子目录](SHARES.md#在网页选择项目目录)。例如选择 `/volume1/Apps/player` 后，`./data` 固定解析为 `/volume1/Apps/player/data`。选择目录不会读取文件内容。0.6.9 起可在「已有配置」中选择 compose.yaml、compose.yml、docker-compose.yml 或 docker-compose.yaml，再点击「读取到编辑器」。只读取单链接的 UTF-8 普通文件，不自动加载 .env 和覆盖文件，也不写回源文件。若主文件已有编辑内容，需再次确认替换。请检查保留的 .env 和覆盖文件是否适用。
+在「新建项目 → 项目目录（.）→ 浏览」逐级选择 NAS 上的项目文件夹，或使用「快速选择」。首次使用新目录时，可通过 HTTPS [授权项目子目录](SHARES.md#在网页选择项目目录)。例如选择 `/volume1/Apps/player` 后，`./data` 固定解析为 `/volume1/Apps/player/data`。选择目录不会读取文件内容。0.6.9 起可在「已有配置」中选择 compose.yaml、compose.yml、docker-compose.yml 或 docker-compose.yaml，再点击「读取到编辑器」。只读取单链接的 UTF-8 普通文件，不自动加载 .env 和覆盖文件，也不写回源文件。若主文件已有编辑内容，需再次确认替换。请检查保留的 .env 和覆盖文件是否适用。
 
 先校验并核对所有挂载，再决定是否部署。迁移时先备份数据，核对镜像版本、用户和端口，避免两个引擎同时写入同一个数据库。原有 Docker 命名卷不会自动迁移。目录选择器若显示服务过旧，请[更新本机管理服务](INSTALL.md#同步更新本机管理程序)后点击「重新检测」。
 

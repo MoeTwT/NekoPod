@@ -59,7 +59,7 @@ func TestTransferChecksAndErrors(t *testing.T) {
 	run := func(ctx context.Context, q engine.Request) (any, error) {
 		return nil, errors.New("upstream private detail")
 	}
-	for _, image := range []string{"-a", "local", "dir:/tmp/file", "https://example.invalid/a", "docker.io/library/../x"} {
+	for _, image := range []string{"-a", "bad name", "dir:/tmp/file", "https://example.invalid/a", "docker.io/library/../x"} {
 		if _, e := tracker.start(&l, proxy.Policy{}, image, "", run); e == nil {
 			t.Fatal("invalid pull", image)
 		}
@@ -102,4 +102,27 @@ func TestTransferShutdown(t *testing.T) {
 		t.Fatal("lock leaked")
 	}
 	l.write.Unlock()
+}
+
+func TestShortPullThenCreate(t *testing.T) {
+	for image, want := range map[string]string{" nginx ": "docker.io/library/nginx:latest", "deluan/navidrome:latest": "docker.io/deluan/navidrome:latest", "example.org:5000/foo:1": "example.org:5000/foo:1"} {
+		var tr transferTracker
+		id := strings.Repeat("a", 64)
+		j, err := tr.start(new(lane), proxy.Policy{}, image, "", func(ctx context.Context, q engine.Request) (any, error) {
+			if q.Image != want {
+				t.Error(q.Image)
+			}
+			step(ctx, "检查镜像")
+			return "sha256:" + id, nil
+		})
+		if err != nil || j.Image != want {
+			t.Fatal(j, err)
+		}
+		<-tr.done
+		got := tr.status()
+		b, _ := json.Marshal(got)
+		if got.ImageID != id || !got.Done || got.Error != "" || !strings.Contains(string(b), "检查镜像") || !strings.Contains(string(b), "拉取完成") {
+			t.Fatal(string(b))
+		}
+	}
 }

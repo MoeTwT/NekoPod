@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 if (!process.env.CHROMIUM)
   throw Error("Set CHROMIUM to the Chromium executable");
+const version = readFileSync(new URL("../VERSION", import.meta.url), "utf8")
+  .trim()
+  .split("-")[0];
 const path = "/volume1/Apps/demo",
   yaml =
     'services:\n  demo:\n    image: example/demo\n    container_name: test-player\n    volumes: ["./data:/data"]\n';
@@ -41,6 +45,7 @@ const status = {
   ProjectDirectory: true,
   ShareMounts: true,
   ContainerDetails: true,
+  ImagePorts: true,
   RegistrySearch: true,
   ProxyProfiles: true,
   Limits: { CPUs: "0-1" },
@@ -60,6 +65,12 @@ const status = {
 let searches = 0,
   checks = [],
   errors = [];
+const task = (Stage, ...Logs) => ({
+  Stage,
+  Logs,
+  Started: Math.floor(Date.now() / 1000) - 12,
+  Updated: Math.floor(Date.now() / 1000),
+});
 const mock = {
   status,
   activity: Containers,
@@ -80,6 +91,7 @@ const mock = {
   "registry-search": {
     Repositories: [{ Name: "example/demo", Stars: 1, Pulls: 2 }],
   },
+  "image-ports": ["80/tcp", "53/udp"],
   "image-pull-status": {},
   "image-transfer-status": {},
   list: [],
@@ -130,6 +142,20 @@ const mock = {
           },
         ];
       }
+      if (a === "project-save") {
+        mock["project-list"].Projects = [mock[a]];
+        mock["project-get"] = { ...mock[a], Draft: b.Files };
+      }
+      if (a === "project-deploy") mock["project-list"].Last = mock[a];
+      if (a === "image-pull") mock["image-transfer-status"] = mock[a];
+      if (a === "image-transfer-cancel") {
+        mock[a] = {
+          ...mock["image-transfer-status"],
+          Done: true,
+          Canceled: true,
+        };
+        mock["image-transfer-status"] = mock[a];
+      }
       if (a === "registry-search" && !searches++)
         return r.fulfill({ status: 502, json: { error: "test unavailable" } });
       if (!(a in mock)) errors.push("Unexpected action: " + a);
@@ -142,6 +168,23 @@ const mock = {
   });
   const click = (name) => p.getByRole("button", { name, exact: true }).click(),
     open = () => p.goto("https://nekopod.test/index.html");
+  const bar = p.getByRole("progressbar", { name: "任务进度" }),
+    transfer = p.locator(".transfer"),
+    log = p.locator(".task-log"),
+    imageName = p.getByLabel("完整镜像地址"),
+    pullDialog = p.getByRole("dialog", { name: "拉取镜像" }),
+    startPull = () =>
+      pullDialog.getByRole("button", { name: "拉取镜像", exact: true }).click();
+  const noOverflow = async (selector) => {
+    const overflow = await p
+      .locator(selector)
+      .evaluateAll((els) =>
+        els
+          .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+          .map((el) => el.className),
+      );
+    assert.deepEqual(overflow, [], selector + " " + p.viewportSize().width);
+  };
   try {
     for (const [colorScheme, width, height] of [
       ["dark", 1280, 780],
@@ -152,6 +195,11 @@ const mock = {
       await p.setViewportSize({ width, height });
       await open();
       await p.getByTitle("容器详情").first().waitFor();
+      assert.equal(
+        await p.getByText("v" + version + " · 预览版", { exact: true }).count(),
+        1,
+      );
+      assert.equal(await p.getByText("已暂停", { exact: true }).count(), 0);
       for (const name of [
         "概览",
         "容器",
@@ -168,16 +216,7 @@ const mock = {
           () =>
             new Promise((resolve) => requestAnimationFrame(() => resolve())),
         );
-        const overflow = await p
-          .locator("main,body,header,.tools,.shell")
-          .evaluateAll((els) =>
-            els
-              .filter(
-                (el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2,
-              )
-              .map((el) => el.className),
-          );
-        assert.deepEqual(overflow, [], name + " " + width);
+        await noOverflow("main,body,header,.tools,.shell");
       }
     }
     await p.setViewportSize({ width: 1280, height: 800 });
@@ -210,7 +249,7 @@ const mock = {
     await p.getByTitle("/volume1/Apps", { exact: true }).click();
     await p.getByTitle(path, { exact: true }).click();
     await p.getByLabel("读写", { exact: true }).check();
-    await click("授权并选择");
+    await click("选择此目录");
     await p.locator(".resolved").waitFor();
     assert.ok(
       (await p.locator(".resolved").innerText()).includes(path + "/data"),
@@ -242,6 +281,46 @@ const mock = {
       (await p.locator(".review").innerText()).includes(path + "/data"),
     );
     console.log("import, confirmation, path and proxy OK");
+    mock["project-save"] = {
+      Name: "demo",
+      Owner: "app",
+      Revision: "revision-1",
+      Directory: path,
+    };
+    mock["project-deploy"] = {
+      ID: "deploy-1",
+      Name: "demo",
+      Action: "project-deploy",
+      Done: false,
+      Progress: {
+        ...task("拉取镜像", "准备服务 demo"),
+        Current: 1,
+        Total: 4,
+        Unit: "steps",
+      },
+    };
+    const deploy = p.getByRole("button", { name: "确认部署", exact: true });
+    assert.ok(await deploy.isDisabled());
+    await p.getByLabel("允许服务修改或删除读写目录中的文件").check();
+    await deploy.click();
+    await bar.waitFor();
+    assert.equal(await bar.evaluate((el) => el.position), 0.25);
+    await log.filter({ hasText: "准备服务 demo" }).waitFor();
+    assert.equal(
+      checks.find((b) => b.Action === "project-deploy").Revision,
+      "revision-1",
+    );
+    mock["project-list"].Last = {
+      ...mock["project-deploy"],
+      Done: true,
+      Error: "示例服务端口冲突",
+    };
+    await p.getByText("示例服务端口冲突", { exact: false }).first().waitFor();
+    await click("检查配置");
+    assert.equal(await p.locator("#project-name").inputValue(), "demo");
+    assert.equal(checks.filter((b) => b.Action === "project-deploy").length, 1);
+    mock["project-list"] = { Projects: [], Last: null };
+    console.log("Compose progress, write confirmation and failure recovery OK");
     await open();
     await click("镜像");
     await click("1 个容器");
@@ -250,6 +329,7 @@ const mock = {
     await p.getByTitle("容器详情").click();
     await p.getByText("unless-stopped").waitFor();
     await p.getByTitle("关闭详情").click();
+    assert.equal(await p.getByRole("button", { name: "已暂停" }).count(), 0);
     console.log("image filter, details OK");
     await click("镜像");
     await click("镜像仓库");
@@ -263,8 +343,128 @@ const mock = {
       "docker.io/example/demo:latest",
     );
     assert.equal(checks.filter((b) => b.Action === "pull").length, 0);
-    assert.deepEqual(errors, []);
     console.log("registry retry, pull confirmation OK");
+
+    const reference = "docker.io/example/player:latest";
+    const pull = async (ID, message) => {
+      mock["image-pull"] = {
+        ID,
+        Image: reference,
+        Done: false,
+        Progress: task("连接仓库", message),
+      };
+      await startPull();
+      await log.filter({ hasText: message }).waitFor();
+      const request = checks.findLast((b) => b.Action === "image-pull");
+      assert.equal(request.Image, reference);
+      assert.equal(request.Proxy, "@direct");
+    };
+    status.Images = [];
+    status.RegistryPush = true;
+    await p.setViewportSize({ width: 560, height: 520 });
+    await open();
+    await click("镜像");
+    await p
+      .locator("main > header")
+      .getByRole("button", { name: "拉取镜像", exact: true })
+      .click();
+    await imageName.fill("alpine");
+    await pullDialog
+      .getByText("docker.io/library/alpine:latest", { exact: false })
+      .first()
+      .waitFor();
+    await imageName.fill("example/player:latest");
+    await pullDialog.getByText(reference, { exact: false }).first().waitFor();
+    await click("拉取方式");
+    await p.getByRole("option", { name: "仅本次直连" }).click();
+    await pull("pull-1", "已连接仓库");
+    assert.equal(await bar.getAttribute("value"), null);
+    assert.equal(
+      await p.getByText("暂无镜像", { exact: true }).isVisible(),
+      false,
+    );
+    await transfer.locator("summary").click();
+    assert.equal(await log.isVisible(), false);
+    mock["image-transfer-status"].Progress = {
+      ...task("下载镜像层", "已连接仓库", "下载镜像层 " + "a".repeat(64)),
+      Unit: "bytes",
+      Current: 1048576,
+      Total: 4194304,
+    };
+    await transfer
+      .getByText(/25\s*%/)
+      .first()
+      .waitFor();
+    assert.equal(await bar.evaluate((el) => el.position), 0.25);
+    assert.equal(await log.isVisible(), false);
+    await transfer.locator("summary").click();
+    await log.filter({ hasText: "下载镜像层" }).waitFor();
+    await noOverflow("main,.task-progress,.task-log");
+    await click("取消拉取");
+    await transfer.getByText("已取消拉取", { exact: false }).first().waitFor();
+    assert.equal(
+      checks.find((b) => b.Action === "image-transfer-cancel").Job,
+      "pull-1",
+    );
+    await click("重新拉取");
+    assert.equal(await imageName.inputValue(), reference);
+    assert.equal(checks.filter((b) => b.Action === "image-pull").length, 1);
+    await pull("pull-2", "重新连接");
+
+    // Completion while this view is unmounted must refresh the image list.
+    await click("容器");
+    mock["image-transfer-status"].Done = true;
+    status.Images = [
+      {
+        Id: "f".repeat(64),
+        Names: ["docker.io/example/another:latest"],
+        Containers: 0,
+        Size: 128,
+      },
+      { Id: img, Names: [reference], Containers: 0, Size: 4194304 },
+    ];
+    status.Networks = [{ Name: "nekopod", Driver: "bridge", Subnets: [] }];
+    await click("镜像");
+    await transfer.getByRole("button", { name: "创建容器" }).click();
+    const create = p.getByRole("dialog", { name: "创建容器" });
+    assert.equal(
+      await create
+        .getByRole("combobox", { name: "镜像", exact: true })
+        .inputValue(),
+      img,
+    );
+    await create.getByLabel("名称", { exact: true }).fill("test-service");
+    await create.getByRole("button", { name: "8080 → 80/tcp" }).click();
+    assert.equal(
+      checks.findLast((b) => b.Action === "image-ports").Target,
+      img,
+    );
+    assert.equal(await create.getByLabel("容器端口").inputValue(), "80");
+    await create.getByLabel("NAS 端口").fill("38080");
+    assert.ok(await create.getByLabel(/仅允许 NAS/).isChecked());
+    await noOverflow("main,.resource-form,.resource-form article");
+    mock.create = true;
+    await create.getByRole("button", { name: "创建容器", exact: true }).click();
+    await create.waitFor({ state: "hidden" });
+    const created = checks.find((b) => b.Action === "create");
+    assert.equal(created.Image, img);
+    assert.equal(created.Loopback, true);
+    assert.equal(created.HostPort, 38080);
+    assert.equal(created.Port, 80);
+    console.log("short name, progress, logs, cancel, retry and create OK");
+
+    status.RegistryPush = false;
+    mock["image-pull-status"] = { ID: "old", Image: reference, Done: false };
+    await open();
+    await click("镜像");
+    await bar.waitFor();
+    assert.equal(await bar.getAttribute("value"), null);
+    assert.ok(
+      await transfer.getByRole("button", { name: "取消拉取" }).isEnabled(),
+    );
+    assert.equal(await log.count(), 0);
+    assert.deepEqual(errors, []);
+    console.log("legacy helper fallback OK");
   } catch (e) {
     console.error(
       e.message,

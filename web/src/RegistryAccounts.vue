@@ -173,9 +173,8 @@ async function submit() {
       busy ? "正在检查仓库登录…" : "无法读取仓库登录信息"
     }}</span>
     <span v-else-if="saved" class="status running">已登录 · {{ target }}</span>
-    <small v-else>{{
-      target ? "未登录，将匿名拉取" : "按域名和端口匹配凭据"
-    }}</small>
+    <small v-else-if="target">匿名拉取</small>
+    <span v-else class="grow"></span>
     <button type="button" @click="open" :disabled="busy">
       <KeyRound />{{ saved ? "管理登录" : "仓库登录" }}
     </button>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PublishedPorts from "./PublishedPorts.vue";
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import {
   FolderKanban,
@@ -23,11 +24,13 @@ import {
 import {
   call,
   useEngine,
+  containerState,
   type Row,
   type ShareMount,
   type ProxySettings,
 } from "./store";
 import FolderPicker from "./FolderPicker.vue";
+import TaskProgress, { type Progress } from "./TaskProgress.vue";
 import ChoiceMenu from "./ChoiceMenu.vue";
 import ShareFolders from "./ShareFolders.vue";
 import RegistryAccounts from "./RegistryAccounts.vue";
@@ -64,6 +67,7 @@ type Preview = {
   Shares?: ShareMount[];
 };
 type Job = {
+  Progress?: Progress;
   Name: string;
   Action: string;
   Done: boolean;
@@ -182,6 +186,8 @@ const projects = ref<Project[]>([]),
   error = ref(""),
   note = ref(""),
   last = ref<Job>(),
+  dismissedJob = ref(""),
+  syncError = ref(""),
   loaded = ref(false);
 const edit = ref(false),
   full = ref(false),
@@ -207,6 +213,18 @@ const action = ref(""),
   proxy = ref(""),
   pull = ref(false),
   discard = ref(false);
+// The editor and its footer can fit on screen while the result is below the fold.
+const reviewBlock = ref<HTMLElement>();
+const editorAlert = ref<HTMLElement>();
+watch(
+  [plan, error, discard],
+  ([result, problem, dismiss]) => {
+    if (problem || dismiss)
+      editorAlert.value?.scrollIntoView({ block: "nearest" });
+    else if (result) reviewBlock.value?.scrollIntoView({ block: "nearest" });
+  },
+  { flush: "post" },
+);
 const current = computed(() =>
   projects.value.find((x) => x.Owner === selected.value),
 );
@@ -227,6 +245,15 @@ const tasks: Record<string, string> = {
   rollback: "回退",
   deploy: "部署",
 };
+const taskProject = computed(() =>
+  projects.value.find((p) => p.Name === last.value?.Name),
+);
+const taskTitle = computed(() => {
+  const job = last.value;
+  if (!job) return "";
+  const label = tasks[job.Action.slice(8)] || "执行";
+  return job.Done ? label + (job.Error ? "失败" : "完成") : "正在" + label;
+});
 const warnings: Record<string, string> = {
   stop: "停止所有服务，保留容器和数据。",
   restart: "按依赖顺序重启所有服务，期间会暂时中断访问。",
@@ -252,24 +279,23 @@ let timer = 0,
 async function load() {
   if (loading || !live || !store.data?.Compose) return;
   loading = true;
+  const before = last.value;
   try {
     const r = await api("list");
-    projects.value = r.Projects;
+    if (!live || before?.ID !== last.value?.ID) return;
     const j: Job | undefined = r.Last;
-    if (
-      j?.Done &&
-      ((last.value?.ID === j.ID && !last.value.Done) ||
-        (!loaded.value && j.Error))
-    ) {
-      if (j.Error) error.value = j.Error;
-      else note.value = j.Name + " 已完成" + tasks[j.Action.slice(8)];
+    if (j?.Done && (before?.ID !== j.ID || !before.Done)) {
+      // Update the actual container states before displaying the final result.
       await store.refresh();
+      if (!live || before?.ID !== last.value?.ID) return;
     }
+    projects.value = r.Projects;
     last.value = j;
+    syncError.value = "";
     loaded.value = true;
     if (!current.value) selected.value = "";
   } catch (e) {
-    error.value = (e as Error).message;
+    syncError.value = (e as Error).message;
   } finally {
     loading = false;
     clearTimeout(timer);
@@ -466,7 +492,7 @@ function download() {
       兼容模式下，每个服务仅支持一个 TCP 端口。更新本机管理服务后可使用多端口和
       UDP。
     </p>
-    <div v-if="!edit" class="tools">
+    <div v-if="!edit" class="tools project-tools">
       <button
         v-if="current"
         @click="
@@ -493,88 +519,117 @@ function download() {
       </button>
     </div>
     <div v-if="!edit && !action">
-      <p v-if="last && !last.Done" class="notice">
-        <RefreshCw class="spin" />{{ last.Name }} 正在{{
-          tasks[last.Action.slice(8)]
-        }}，可离开此页面。
+      <TaskProgress
+        v-if="
+          last?.ID &&
+          last.ID !== dismissedJob &&
+          (!last.Done || !current || current.Name === last.Name)
+        "
+        :key="last.ID"
+        :title="taskTitle"
+        :subject="last.Name"
+        :done="last.Done"
+        :progress="last.Progress"
+        :error="last.Error"
+        @dismiss="dismissedJob = last.ID"
+      >
+        <template #actions>
+          <button
+            v-if="
+              last.Done &&
+              last.Error &&
+              last.Action === 'project-deploy' &&
+              taskProject
+            "
+            :disabled="busy"
+            @click="open(taskProject)"
+          >
+            <FileCode2 />检查配置
+          </button>
+          <button
+            v-else-if="taskProject && taskProject !== current"
+            @click="selected = taskProject.Owner"
+          >
+            查看项目
+          </button>
+        </template>
+      </TaskProgress>
+      <p v-if="syncError" role="alert" class="error">
+        {{ syncError }} <button @click="load">重试</button>
       </p>
-      <p v-else-if="error" role="alert" class="error">{{ error }}</p>
+      <p v-if="error" role="alert" class="error">{{ error }}</p>
       <p v-else-if="note" class="success">{{ note }}</p>
       <template v-if="current">
-        <div class="project-title">
-          <FolderKanban />
-          <div>
-            <h2>{{ current.Name }}</h2>
-            <small v-if="current.Directory">{{ current.Directory }}</small>
+        <div class="project-info">
+          <div class="project-title">
+            <FolderKanban />
+            <div>
+              <h2>{{ current.Name }}</h2>
+              <small v-if="current.Directory">{{ current.Directory }}</small>
+            </div>
+            <span class="status" :class="{ running: running(current) }">{{
+              current.Deployed
+                ? running(current) + " / " + members(current).length + " 运行中"
+                : "草稿"
+            }}</span><small v-if="current.Deployed && current.Changed"
+              >有未部署的改动</small
+            >
           </div>
-          <span class="status" :class="{ running: running(current) }">{{
-            current.Deployed
-              ? running(current) + " / " + members(current).length + " 运行中"
-              : "草稿"
-          }}</span><small v-if="current.Deployed && current.Changed"
-            >有未部署的改动</small
-          >
+          <div class="actions service-controls" v-if="current.Deployed">
+            <button
+              :disabled="busy || running(current) === members(current).length"
+              @click="submit('start')"
+            >
+              <Play />启动
+            </button>
+            <button
+              :disabled="
+                busy ||
+                !members(current).some((c) =>
+                  ['running', 'paused'].includes(c.State || ''),
+                )
+              "
+              @click="ask('stop')"
+            >
+              <Square />停止
+            </button>
+            <button :disabled="busy" @click="ask('restart')">
+              <RotateCw />重启
+            </button>
+            <button
+              v-if="current.Rollback"
+              :disabled="busy"
+              @click="ask('rollback')"
+            >
+              回退到上一版
+            </button>
+          </div>
         </div>
-        <div class="actions" v-if="current.Deployed">
-          <button
-            :disabled="busy || running(current) === members(current).length"
-            @click="submit('start')"
-          >
-            <Play />启动
-          </button>
-          <button
-            :disabled="
-              busy ||
-              !members(current).some((c) =>
-                ['running', 'paused'].includes(c.State || ''),
-              )
-            "
-            @click="ask('stop')"
-          >
-            <Square />停止
-          </button>
-          <button :disabled="busy" @click="ask('restart')">
-            <RotateCw />重启
-          </button>
-          <button
-            v-if="current.Rollback"
-            :disabled="busy"
-            @click="ask('rollback')"
-          >
-            回退到上一版
-          </button>
-        </div>
-        <div v-if="members(current).length" class="table">
+        <div v-if="members(current).length" class="table services">
           <table>
             <thead>
               <tr>
-                <th>服务</th>
-                <th>镜像</th>
+                <th>服务 / 镜像</th>
                 <th>状态</th>
-                <th>端口</th>
+                <th>端口映射</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="c in members(current)" :key="c.Id">
-                <td>{{ c.Service }}</td>
-                <td :title="c.Image">{{ c.Image }}</td>
+                <td :title="c.Service">
+                  <b>{{ c.Service }}</b><small :title="c.Image">{{
+                    c.Image
+                  }}</small>
+                </td>
                 <td>
                   <span class="status" :class="c.State">{{
-                    c.State === "running"
-                      ? "运行中"
-                      : c.State === "exited"
-                        ? "已停止"
-                        : c.State
+                    containerState(c.State)
                   }}</span>
                 </td>
                 <td>
-                  <small
-                    v-for="p in c.Ports"
-                    :key="p.host_port + '/' + p.protocol"
-                    >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
-                    {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
-                  >
+                  <PublishedPorts v-if="c.Ports?.length" :row="c" />
+                  <small v-else>未发布</small>
                 </td>
                 <td>
                   <button title="服务日志" @click="emit('logs', c)">
@@ -586,14 +641,21 @@ function download() {
           </table>
         </div>
         <div v-else-if="!busy" class="empty">项目尚未部署</div>
-        <div class="actions cleanup">
-          <button v-if="current.Deployed" :disabled="busy" @click="ask('down')">
-            清理容器和网络</button
-          ><button :disabled="busy" @click="ask('delete')">删除项目</button
-          ><button class="danger" :disabled="busy" @click="ask('purge')">
-            <Trash2 />彻底删除
-          </button>
-        </div>
+        <details class="cleanup" :key="current.Owner">
+          <summary><ChevronRight />清理与删除</summary>
+          <div class="actions">
+            <button
+              v-if="current.Deployed"
+              :disabled="busy"
+              @click="ask('down')"
+            >
+              清理容器和网络</button
+            ><button :disabled="busy" @click="ask('delete')">删除项目</button
+            ><button class="danger" :disabled="busy" @click="ask('purge')">
+              <Trash2 />彻底删除
+            </button>
+          </div>
+        </details>
       </template>
       <div v-else-if="projects.length" class="list">
         <button
@@ -604,24 +666,22 @@ function download() {
             clear();
           "
         >
-          <FolderKanban /><b>{{ p.Name }}</b
-          ><small v-if="p.Directory" :title="p.Directory" class="path">{{
-            p.Directory
-          }}</small
-          ><small v-if="p.Changed && p.Deployed">有未部署的改动</small
-          ><span class="grow" /><span
-            class="status"
-            :class="{ running: running(p) }"
-            >{{
-              p.Deployed
-                ? running(p) + " / " + members(p).length + " 运行中"
-                : "草稿"
-            }}</span
+          <FolderKanban /><span class="project-identity"
+            ><b>{{ p.Name }}</b
+            ><small v-if="p.Directory" :title="p.Directory" class="path">{{
+              p.Directory
+            }}</small
+            ><small v-if="p.Changed && p.Deployed">有未部署的改动</small></span
+          ><span class="status" :class="{ running: running(p) }">{{
+            p.Deployed
+              ? running(p) + " / " + members(p).length + " 运行中"
+              : "草稿"
+          }}</span
           ><ChevronRight />
         </button>
       </div>
       <div
-        v-else-if="loaded && !error"
+        v-else-if="loaded && !error && !syncError && !busy"
         class="resource-panel empty resource-empty"
       >
         <div class="empty-icon"><FolderKanban /></div>
@@ -826,18 +886,26 @@ function download() {
           <small v-if="file === 'EnvFile'"
             >管理员可读取 .env，请勿填写敏感凭据。</small
           >
-          <div class="review" v-if="plan">
+          <div class="review" v-if="plan" ref="reviewBlock">
             <div class="actions"><Check /><b>校验通过 · 启动顺序</b></div>
             <div class="service" v-for="(s, i) in plan" :key="s.Name">
               <b>{{ i + 1 }}. {{ s.Name }}</b> · {{ s.Image }}
               <span v-if="s.ContainerName"> · 容器 {{ s.ContainerName }}</span
               ><span v-if="s.User"> · 用户 {{ s.User }}</span>
-              <span v-for="p in s.Ports" :key="p.HostPort + '/' + p.Protocol">
-                · {{ p.Loopback ? "127.0.0.1" : "所有 IPv4 地址" }}:{{
-                  p.HostPort
-                }}
-                → {{ p.Port }}/{{ p.Protocol }}</span
+              <div
+                v-for="p in s.Ports"
+                :key="p.HostPort + '/' + p.Protocol"
+                class="preview-port"
               >
+                <code
+                  >{{ p.Loopback ? "127.0.0.1" : "0.0.0.0" }}:{{ p.HostPort }} →
+                  {{ p.Port }}/{{ p.Protocol }}</code
+                >
+                <span v-if="p.Loopback" class="local-only"
+                  >仅 NAS 本机，电脑无法直连</span
+                >
+                <span v-else>监听所有 IPv4 地址</span>
+              </div>
               <span v-if="s.Memory"> · {{ s.Memory }} MiB</span>
               <span v-if="s.CPUSet"> · 绑定 CPU {{ s.CPUSet }}</span>
               <span v-if="s.CPUMilli"> · {{ s.CPUMilli / 1000 }} 核</span>
@@ -878,8 +946,11 @@ function download() {
               v-if="plan.some((s) => s.Ports?.some((p) => !p.Loopback))"
               class="notice"
             >
-              端口将对所有 IPv4 地址开放。
+              对外开放端口前，请检查 NAS 防火墙规则。
             </p>
+            <small v-if="!plan.some((s) => s.Ports?.length)"
+              >未发布端口，电脑无法直接访问这些服务。</small
+            >
             <div class="actions options">
               <label class="check"
                 ><input type="checkbox" v-model="pull" />重新拉取镜像</label
@@ -892,12 +963,17 @@ function download() {
               >部署将重建容器，仅保存在容器可写层的数据会丢失。请先备份。</small
             >
           </div>
-          <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <p v-if="discard" class="notice">
-            放弃尚未保存的改动？<button type="button" @click="discard = false">
-              继续编辑</button
-            ><button type="button" @click="close">放弃改动</button>
-          </p>
+          <div v-if="error || discard" ref="editorAlert" class="editor-alert">
+            <p v-if="error" class="error" role="alert">{{ error }}</p>
+            <p v-if="discard" class="notice">
+              放弃尚未保存的改动？<button
+                type="button"
+                @click="discard = false"
+              >
+                继续编辑</button
+              ><button type="button" @click="close">放弃改动</button>
+            </p>
+          </div>
         </div>
         <footer>
           <button type="button" :disabled="working" @click="perform(save)">
@@ -976,30 +1052,146 @@ function download() {
   flex-wrap: wrap;
 }
 .project-title {
-  background: var(--nav);
-  border-radius: 8px;
-  margin: 16px 0;
+  min-width: 0;
+  flex: 1 1 260px;
+  padding: 0;
 }
-.cleanup {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-  margin-top: 22px;
+.project-info {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
+  padding: 15px 16px;
+  margin-top: 14px;
+}
+.project-title > svg,
+.list button > svg:first-child {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--tint);
+}
+.project-identity {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.project-identity b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-title h2 {
+  margin-bottom: 3px;
+}
+.project-tools {
+  margin-top: 0;
+}
+.cleanup summary {
+  margin: 16px 0 10px;
+  gap: 5px;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cleanup[open] summary svg {
+  transform: rotate(90deg);
 }
 .danger {
-  color: #da5454;
+  color: var(--danger);
 }
+
 .success {
   color: var(--good);
 }
-.table {
-  margin-top: 16px;
+.services {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
 }
-th:last-child {
+.services table {
+  min-width: 0;
+}
+.services th:first-child,
+.services td:first-child {
+  padding-left: 16px;
+}
+.services th:last-child,
+.services td:last-child {
   width: 100px;
+  text-align: right;
+  padding-right: 16px;
 }
-th:nth-child(2),
-th:nth-child(4) {
-  width: 26%;
+.services td:last-child button {
+  margin-left: auto;
+}
+.services th:nth-child(2) {
+  width: 90px;
+}
+.services th:nth-child(3) {
+  width: 34%;
+}
+.services td {
+  font-size: 13px;
+}
+.services tr:last-child td {
+  border-bottom: 0;
+}
+.services td b {
+  font-weight: 600;
+}
+@media (max-width: 730px) {
+  .services thead {
+    display: none;
+  }
+  .services table,
+  .services tbody,
+  .services td {
+    display: block;
+  }
+  .services tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--line);
+    align-items: center;
+  }
+  .services tr:first-child {
+    border-top: 0;
+  }
+  .services tr td,
+  .services tr td:first-child,
+  .services tr td:last-child {
+    border: 0;
+    width: auto;
+    padding: 0;
+  }
+  .services tr td:nth-child(2) {
+    text-align: right;
+  }
+  .project-info {
+    padding: 12px 14px;
+  }
+  .service-controls {
+    gap: 6px;
+  }
+  .service-controls button {
+    padding: 5px 9px;
+    font-size: 13px;
+  }
+  .list button {
+    padding: 12px 10px;
+    gap: 7px;
+  }
 }
 .source-row,
 .source-row label {
@@ -1142,6 +1334,22 @@ th:nth-child(4) {
   border-radius: 10px;
   border: 1px solid var(--line);
 }
+.preview-port {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: baseline;
+}
+.preview-port span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.preview-port .local-only {
+  color: var(--warn);
+}
+.preview-port code {
+  user-select: text;
+}
 .review .actions:first-child {
   color: var(--good);
 }
@@ -1214,8 +1422,7 @@ th:nth-child(4) {
   font-size: 13px;
 }
 .review {
-  max-height: 32vh;
-  overflow: auto;
+  scroll-margin-block: 12px;
   flex-shrink: 0;
   border-top: 1px solid var(--line);
   padding-top: 8px;
@@ -1230,6 +1437,17 @@ th:nth-child(4) {
 }
 .options input[type="password"] {
   flex: 1;
+}
+.editor-alert {
+  flex: none;
+  scroll-margin-block: 12px;
+}
+.editor-alert .notice {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.workspace footer {
+  flex-wrap: wrap;
 }
 .body .error {
   margin-top: 0;
