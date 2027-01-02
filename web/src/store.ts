@@ -23,6 +23,8 @@ export type Row = {
   Members?: number;
   Size?: number;
   Containers?: number;
+  IPv6Enabled?: boolean;
+  Editable?: boolean;
   Subnets?: { Subnet: string; Gateway?: string }[];
   Networks?: string[];
   Ports?: {
@@ -51,6 +53,9 @@ export function containerState(state?: string) {
 }
 export type Page = "Containers" | "Images" | "Volumes" | "Networks" | "Pods";
 type Snapshot = Record<Page, Row[]> & {
+  NetworkManagement?: boolean;
+  TaskHistory?: boolean;
+  ProjectStats?: boolean;
   Compose?: boolean;
   ProxyProfiles?: boolean;
   Rebuild?: boolean;
@@ -119,6 +124,7 @@ export async function call(data: object, signal?: AbortSignal) {
   return res;
 }
 export const useEngine = defineStore("engine", () => {
+  const shown = ref(true);
   const data = ref<Snapshot>(),
     error = ref(""),
     loading = ref(false),
@@ -152,6 +158,7 @@ export const useEngine = defineStore("engine", () => {
   }
   return {
     data,
+    shown,
     error,
     loading,
     updated,

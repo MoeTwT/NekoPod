@@ -66,6 +66,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		v, e = route(ctx, q)
+		history.record(q, e)
 	}
 	if e != nil {
 		code := 422
@@ -99,7 +100,14 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 				e = engine.CheckPod(ctx, q)
 			}
 			if q.Action == "network-create" && q.Managed == nil {
-				e = engine.CheckSubnet(ctx, q.Network)
+				args, e = engine.BridgeArgs(ctx, q)
+			}
+			if q.Managed == nil && (q.Action == "pod-create" || q.Action == "create" && q.Pod == "") && q.Network != "none" {
+				var nets []engine.Network
+				nets, e = engine.Networks(ctx)
+				if e == nil {
+					e = checkPrimaryNetwork(nets, q)
+				}
 			}
 			if q.Action == "pull" {
 				v, e = pullImage(ctx, q, args)

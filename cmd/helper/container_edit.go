@@ -28,10 +28,13 @@ type containerInspect struct {
 	IsInfra              bool
 	State                struct{ Status, StartedAt, FinishedAt string }
 	Config               struct {
-		CreateCommand []string
-		Labels        map[string]string
+		CreateCommand       []string
+		Labels, Annotations map[string]string
 	}
-	HostConfig      struct{ RestartPolicy struct{ Name string } }
+	HostConfig struct {
+		NetworkMode   string
+		RestartPolicy struct{ Name string }
+	}
 	NetworkSettings struct{ Networks map[string]json.RawMessage }
 	Mounts          []struct {
 		Type, Name, Source, Destination string
@@ -82,7 +85,7 @@ func (c containerInspect) source() (containerSource, error) {
 	}
 	for n := range c.NetworkSettings.Networks {
 		if q.Pod == "" && n != q.Network {
-			return empty, engine.ErrUnsupported
+			return empty, errors.New("此容器有附加网络，请先在网络页断开附加连接，重建后再重新加入")
 		}
 	}
 	// Image-declared anonymous volumes cannot safely be inferred from argv.
@@ -181,8 +184,10 @@ func (c containerSource) preflight(snapshot engine.Snapshot, s engine.Request) e
 		if !slices.ContainsFunc(snapshot.Pods, func(p engine.Pod) bool { return p.Id == s.Pod && p.Managed }) {
 			return errors.New("所属 Pod 不可用")
 		}
-	} else if s.Network != "none" && !slices.ContainsFunc(snapshot.Networks, func(n engine.Network) bool { return n.Name == s.Network && n.Owner == "" }) {
-		return errors.New("网络不存在或由项目管理")
+	} else if s.Network != "none" {
+		if err := checkPrimaryNetwork(snapshot.Networks, s); err != nil {
+			return err
+		}
 	}
 	if e := snapshot.Limits.Check(s); e != nil {
 		return e

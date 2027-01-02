@@ -98,6 +98,11 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	j.ID = token()
 	j.Progress = newTaskProgress("准备连接仓库")
+	action := "image-pull"
+	if j.Push {
+		action = "image-push"
+	}
+	history.add(j.ID, action, j.Image, "running", j.Progress)
 	done := make(chan struct{})
 	t.mu.Lock()
 	t.current, t.cancel, t.done = j, cancel, done
@@ -151,6 +156,7 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 			job.Progress.finish("拉取完成")
 		}
 		t.mu.Lock()
+		history.finish(job.ID, job.Error != "", job.Canceled)
 		t.current = job
 		t.cancel = nil
 		t.mu.Unlock()
