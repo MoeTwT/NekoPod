@@ -46,7 +46,7 @@ func main() {
 	fmt.Print("Content-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
 	query := os.Getenv("QUERY_STRING")
 	machine := query == "view=mcp"
-	if !machine && query != "" && query != "view=grants" {
+	if !machine && query != "" && query != "view=grants" && query != "view=folders" {
 		reject(400)
 		return
 	}
@@ -90,7 +90,15 @@ func main() {
 		grantAPI(b)
 		return
 	}
-	res, e := cl.Post("http://local/", "application/json", bytes.NewReader(b))
+	endpoint := "http://local/"
+	if query == "view=folders" {
+		if !secure(os.Getenv) || os.Getenv("HTTP_ORIGIN") != "https://"+os.Getenv("HTTP_HOST") {
+			reject(http.StatusMisdirectedRequest)
+			return
+		}
+		endpoint += "folders"
+	}
+	res, e := cl.Post(endpoint, "application/json", bytes.NewReader(b))
 	if e != nil {
 		reject(503)
 		return

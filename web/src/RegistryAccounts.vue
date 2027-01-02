@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import {
+  Server,
   KeyRound,
   FolderOpen,
   LogOut,
@@ -173,7 +174,7 @@ async function submit() {
     }}</span>
     <span v-else-if="saved" class="status running">已登录 · {{ target }}</span>
     <small v-else>{{
-      target ? "未登录，将匿名拉取" : "按仓库域名和端口匹配登录信息"
+      target ? "未登录，将匿名拉取" : "按域名和端口匹配凭据"
     }}</small>
     <button type="button" @click="open" :disabled="busy">
       <KeyRound />{{ saved ? "管理登录" : "仓库登录" }}
@@ -198,7 +199,7 @@ async function submit() {
     >
       <form @submit.prevent="submit" autocomplete="off">
         <header>
-          <h2>{{ title }}</h2>
+          <h2><KeyRound />{{ title }}</h2>
           <span class="grow"></span>
           <RegistryCertificates
             v-if="store.data?.RegistryCA"
@@ -220,11 +221,9 @@ async function submit() {
           <template v-if="state === 'list'">
             <p v-if="busy">正在读取登录信息…</p>
             <template v-else-if="loaded">
-              <small
-                >本机管理员共用已保存的登录。公开镜像搜索仍使用匿名连接。</small
-              >
+              <small>本机管理员共用登录凭据，公开搜索仍为匿名访问。</small>
               <div class="site" v-for="host in hosts" :key="host">
-                <strong>{{ host }}</strong>
+                <strong><Server />{{ host }}</strong>
                 <div class="buttons">
                   <button
                     v-if="allowBrowse"
@@ -239,12 +238,18 @@ async function submit() {
                   <button type="button" @click="edit(host)">
                     <RefreshCw />更新登录
                   </button>
-                  <button type="button" @click="edit(host, true)">
+                  <button
+                    class="logout"
+                    type="button"
+                    @click="edit(host, true)"
+                  >
                     <LogOut />退出登录
                   </button>
                 </div>
               </div>
-              <p v-if="!hosts.length" class="empty">尚未登录任何仓库</p>
+              <p v-if="!hosts.length" class="blank">
+                <Server />尚未登录任何仓库
+              </p>
             </template>
           </template>
           <template v-else-if="state === 'remove'">
@@ -252,7 +257,7 @@ async function submit() {
               确认退出 <strong>{{ site }}</strong>？
             </p>
             <p class="notice">
-              将清除本机保存的凭据。后续拉取和项目部署会匿名访问此仓库，已下载的镜像和运行中的容器不受影响。
+              将清除本机凭据。后续拉取和部署改为匿名访问，不影响本地镜像和运行中的容器。
             </p>
           </template>
           <fieldset v-else :disabled="busy">
@@ -296,9 +301,8 @@ async function submit() {
             <small class="hint">
               <template v-if="!store.data?.RegistryCA"
                 >自定义 CA 需要将本机管理服务更新到 0.6.6 或更高版本。</template
-              >仅连接可信的 HTTPS
-              仓库。建议使用只读令牌。验证通过后凭据会加密保存在
-              NAS，供本机管理员拉取镜像和部署项目。</small
+              >仅登录可信的 HTTPS 仓库。凭据加密保存在
+              NAS，供本机管理员共用。仅拉取镜像时建议使用只读令牌。</small
             >
           </fieldset>
           <p class="error" role="alert" v-if="error">{{ error }}</p>
@@ -341,16 +345,41 @@ dialog {
   border-radius: 12px;
   color: var(--fg);
   background: var(--bg);
-  width: min(510px, 94vw);
+  width: min(560px, 94vw);
   max-height: 94vh;
-  box-shadow: 0 16px 60px #0919313d;
+}
+dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+dialog h2 svg {
+  color: var(--blue);
+  width: 18px;
+  height: 18px;
+}
+dialog header > button:last-child {
+  padding: 6px;
+  border-color: transparent;
+  background: transparent;
+}
+dialog header > button:last-child:hover {
+  background: var(--tint);
+}
+dialog {
+  box-shadow: var(--shadow);
+}
+dialog footer {
+  background: var(--nav);
 }
 dialog::backdrop {
-  background: #0c1d3659;
+  background: #07122280;
 }
 form {
   width: 100%;
   max-height: 91vh;
+  box-shadow: none;
 }
 fieldset {
   border: 0;
@@ -386,7 +415,6 @@ article {
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
-.site strong,
 .hint {
   display: block;
   margin-bottom: 9px;
@@ -402,5 +430,53 @@ article {
   .entry span {
     display: none;
   }
+}
+
+.site strong {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.site strong svg {
+  color: var(--blue);
+}
+.site .buttons button {
+  font-size: 12px;
+  padding: 5px 8px;
+  gap: 5px;
+}
+.site .buttons svg {
+  width: 14px;
+  height: 14px;
+}
+.site:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.presets button {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  padding: 3px 9px;
+  background: var(--nav);
+  border-radius: 18px;
+}
+.logout:hover {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.blank {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  padding: 34px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.blank svg {
+  height: 26px;
+  width: 26px;
 }
 </style>

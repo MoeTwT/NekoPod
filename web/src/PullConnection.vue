@@ -1,20 +1,27 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
+import ChoiceMenu from "./ChoiceMenu.vue";
 import ProxyButton from "./ProxyButton.vue";
 import { call, useEngine } from "./store";
 defineProps<{ label?: string }>();
 const value = defineModel<string>({ required: true });
 const store = useEngine();
 const profiles = ref<{ Name: string; Default: boolean }[]>([]);
-const custom = ref(
-  !store.data?.ProxyProfiles ||
+const custom = computed(
+  () =>
+    !store.data?.ProxyProfiles ||
     value.value === "@" ||
     Boolean(value.value && !value.value.startsWith("@")),
 );
-watch(value, (v) => {
-  custom.value =
-    !store.data?.ProxyProfiles || v === "@" || Boolean(v && !v.startsWith("@"));
-});
+const choices = computed(() => [
+  { value: "", label: "自动匹配规则", hint: "未匹配时直连" },
+  ...profiles.value.map((p) => ({
+    value: "@" + p.Name,
+    label: p.Name + (p.Default ? "（默认）" : ""),
+  })),
+  { value: "@direct", label: "仅本次直连" },
+  { value: "custom", label: "临时代理" },
+]);
 const error = ref("");
 let serial = 0;
 async function refresh() {
@@ -28,45 +35,29 @@ async function refresh() {
     if (n === serial) error.value = (e as Error).message;
   }
 }
-const method = ref<HTMLSelectElement>();
+const method = ref<InstanceType<typeof ChoiceMenu>>();
 defineExpose({ focusMethod: () => method.value?.focus() });
 onMounted(refresh);
-function change(e: Event) {
-  const v = (e.target as HTMLSelectElement).value;
-  custom.value = v === "custom";
-  value.value = custom.value ? "@" : v;
+function change(v: string) {
+  if (v === "custom" && custom.value) return;
+  value.value = v === "custom" ? "@" : v;
 }
 </script>
 <template>
   <div class="connection">
     <div v-if="store.data?.ProxyProfiles" class="method">
-      <label
-        >{{ label || "拉取方式" }}
-        <select
+      <div class="field">
+        <span>{{ label || "拉取方式" }}</span>
+        <ChoiceMenu
           ref="method"
-          :value="custom ? 'custom' : value"
+          :model-value="custom ? 'custom' : value"
+          :items="choices"
+          :label="label || '拉取方式'"
+          placeholder="代理不可用，请重新选择"
           @change="change"
-        >
-          <option value="">自动匹配规则</option>
-          <option v-for="p in profiles" :key="p.Name" :value="'@' + p.Name">
-            {{ p.Name }}{{ p.Default ? "（默认）" : "" }}
-          </option>
-          <option
-            v-if="
-              value.startsWith('@') &&
-              value !== '@direct' &&
-              !custom &&
-              !profiles.some((p) => '@' + p.Name === value)
-            "
-            :value="value"
-            disabled
-          >
-            代理不可用，请重新选择
-          </option>
-          <option value="@direct">仅本次直连</option>
-          <option value="custom">临时代理</option>
-        </select> </label
-      ><ProxyButton
+        />
+      </div>
+      <ProxyButton
         @visible="
           (open) => {
             if (!open) refresh();
@@ -94,11 +85,6 @@ function change(e: Event) {
       </button>
     </template>
     <small v-if="error" class="error">{{ error }}</small>
-    <small v-else-if="!custom && !value && store.data?.ProxyProfiles">{{
-      label
-        ? "按仓库和默认配置匹配。未匹配时直连。"
-        : "按项目、仓库、默认配置依次匹配。未匹配时直连。"
-    }}</small>
   </div>
 </template>
 <style scoped>
@@ -112,14 +98,17 @@ function change(e: Event) {
   display: grid;
   gap: 6px;
   flex: 1;
-  min-width: 210px;
+  min-width: min(210px, 100%);
 }
-.connection label {
+.connection label,
+.field {
+  min-width: 0;
+  font-size: 13px;
   display: grid;
   gap: 4px;
   margin: 0;
 }
-.connection select,
+
 .connection input {
   width: 100%;
 }

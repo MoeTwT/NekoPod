@@ -36,6 +36,11 @@ import {
   ShieldAlert,
   TriangleAlert,
   Bot,
+  ArrowUpRight,
+  ChevronRight,
+  MemoryStick,
+  SearchX,
+  CheckCircle2,
   Pencil,
 } from "@lucide/vue";
 import {
@@ -82,8 +87,28 @@ const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
   target = ref(""),
   caption = ref(""),
   toast = ref("");
+const main = ref<HTMLElement>();
+const stateFilter = ref("");
+const podStates: Record<string, string> = {
+  Running: "运行中",
+  Stopped: "已停止",
+  Exited: "已退出",
+  Created: "已创建",
+  Paused: "已暂停",
+};
+const states = [
+  ["", "全部"],
+  ["running", "运行中"],
+  ["exited", "已停止"],
+  ["paused", "已暂停"],
+] as const;
+watch(page, () => {
+  stateFilter.value = "";
+  main.value?.scrollTo(0, 0);
+});
 const plaintext = window.location.protocol === "http:";
 const detailsRow = ref<Row>();
+const showCaps = ref(false);
 const pushSource = ref<Row>();
 const catalogProxy = ref("");
 const catalog = ref(false),
@@ -155,27 +180,52 @@ const bytes = (n = 0) =>
   n >= 2 ** 30
     ? (n / 2 ** 30).toFixed(1) + " GB"
     : (n / 2 ** 20).toFixed(1) + " MB";
-const rows = computed(() =>
-  (
+const resourceIcon = computed(() =>
+  page.value === "overview" ? Box : tabs.find((t) => t[0] === page.value)?.[2],
+);
+const emptyHint = computed(
+  () =>
+    ({
+      overview: "拉取镜像后，即可创建第一个容器。",
+      Containers: "拉取镜像后，即可创建第一个容器。",
+      Pods: "创建 Pod，让多个容器共享网络和端口。",
+      Images: "在镜像仓库中搜索，或按完整镜像地址拉取。",
+      Networks: "为需要互相访问的容器创建独立网络。",
+      Volumes: "将需要持久保存的数据挂载到存储卷。",
+      projects: "",
+      mcp: "",
+    })[page.value],
+);
+const resourceRows = computed(
+  () =>
     (page.value === "mcp" || page.value === "projects"
       ? []
       : page.value === "overview"
         ? containers.value
-        : store.data?.[page.value]) || []
-  ).filter((r) =>
-    [
-      name(r),
-      r.Id,
-      r.Image,
-      r.ImageID,
-      r.Service,
-      r.Status,
-      r.PodName,
-      r.Networks?.join(" "),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(query.value.trim().toLowerCase()),
+        : store.data?.[page.value]) || [],
+);
+const filtered = computed(() => !!query.value.trim() || !!stateFilter.value);
+function clearFilters() {
+  query.value = "";
+  stateFilter.value = "";
+}
+const rows = computed(() =>
+  resourceRows.value.filter(
+    (r) =>
+      (!stateFilter.value || r.State === stateFilter.value) &&
+      [
+        name(r),
+        r.Id,
+        r.Image,
+        r.ImageID,
+        r.Service,
+        r.Status,
+        r.PodName,
+        r.Networks?.join(" "),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.value.trim().toLowerCase()),
   ),
 );
 const label: Record<string, string> = {
@@ -442,16 +492,19 @@ async function submit() {
 <template>
   <div class="shell" :class="theme" @keydown.esc="close">
     <div id="dialogs"></div>
-    <aside>
+    <aside class="sidebar">
       <div class="brand">
         <img src="./logo.svg" alt="" /><strong>NekoPod</strong>
       </div>
-      <nav>
+      <nav aria-label="资源导航">
         <button
           v-for="[key, text, icon] in tabs"
           :key="key"
           :disabled="editing"
           :class="{ chosen: key === page }"
+          :title="text"
+          :aria-label="text"
+          :aria-current="key === page ? 'page' : undefined"
           @click="
             owner = '';
             catalog = false;
@@ -460,6 +513,17 @@ async function submit() {
           "
         >
           <component :is="icon" /><span>{{ text }}</span>
+          <small
+            v-if="
+              key !== 'overview' &&
+              key !== 'projects' &&
+              key !== 'mcp' &&
+              store.data
+            "
+            aria-hidden="true"
+            class="nav-count"
+            >{{ store.data[key]?.length || 0 }}</small
+          >
         </button>
       </nav>
       <footer>
@@ -473,10 +537,10 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.9 · 预览版</small>
+        ><small>v0.6.10 · 预览版</small>
       </footer>
     </aside>
-    <main>
+    <main ref="main">
       <header>
         <h1>{{ title }}</h1>
         <div
@@ -499,7 +563,7 @@ async function submit() {
           </button>
         </div>
         <div class="grow"></div>
-        <small v-if="store.updated && !browsing"
+        <small class="updated" v-if="store.updated && !browsing"
           >更新于 {{ store.updated }}</small
         ><button
           v-if="!browsing"
@@ -527,9 +591,12 @@ async function submit() {
           }}
         </button>
       </header>
-      <div v-if="plaintext && !store.error && store.data" class="notice">
-        <TriangleAlert />局域网 HTTP
-        连接未加密。输入密码、令牌或敏感配置前，建议改用 HTTPS。
+      <div
+        v-if="plaintext && page !== 'mcp' && !store.error && store.data"
+        class="notice"
+      >
+        <TriangleAlert />HTTP 连接未加密。输入密码、令牌或敏感配置前，请改用
+        HTTPS。
       </div>
       <ImagePush
         v-if="pushSource"
@@ -553,8 +620,7 @@ async function submit() {
         v-else-if="page === 'mcp' && plaintext && !store.error"
       >
         <ShieldAlert />
-        <h2>AI 授权需要 HTTPS</h2>
-        请通过 HTTPS 登录 DSM 后再管理 MCP 密钥。
+        <h2>请通过 HTTPS 登录 DSM 后再管理 MCP 密钥</h2>
       </section>
       <Grants v-else-if="page === 'mcp' && !store.error" />
       <Projects
@@ -574,38 +640,29 @@ async function submit() {
       <template v-else>
         <template v-if="page === 'overview'">
           <div class="engine">
-            <Server /><b>Podman {{ info.Version.Version }}</b
-            ><span class="status running">运行中</span><span class="grow"></span
-            ><small
+            <Server /><b>Podman {{ info.Version.Version }}</b>
+            <span class="status running">运行中</span>
+            <small v-if="info.Host.Arch"
               >{{ info.Host.Arch }} · Linux {{ info.Host.Kernel }} · cgroup
               {{ info.Host.CgroupVersion }}</small
             >
-          </div>
-          <div class="metrics">
-            <button @click="page = 'Containers'">
-              <span>运行中容器</span
-              ><strong
-                >{{ active }} <i>/ {{ containers.length }}</i></strong
-              ><progress :value="active" :max="containers.length || 1" />
+            <span class="grow"></span>
+            <button
+              v-if="store.data?.Limits"
+              class="cap-toggle"
+              :aria-expanded="showCaps"
+              aria-controls="kernel-caps"
+              @click="showCaps = !showCaps"
+            >
+              内核能力 <ChevronRight />
             </button>
-            <button @click="page = 'Images'">
-              <span>镜像</span
-              ><strong>{{ store.data?.Images?.length || 0 }}</strong
-              ><small>存储驱动 {{ info.Store.GraphDriverName }}</small>
-            </button>
-            <div>
-              <span>引擎所在存储卷</span
-              ><strong
-                >{{ bytes(info.Store.GraphRootUsed) }}
-                <i>/ {{ bytes(info.Store.GraphRootAllocated) }}</i></strong
-              ><progress
-                :value="info.Store.GraphRootUsed"
-                :max="info.Store.GraphRootAllocated || 1"
-              />
-            </div>
           </div>
-          <details class="caps" v-if="store.data?.Limits">
-            <summary>原生内核能力</summary>
+          <div
+            id="kernel-caps"
+            class="caps"
+            v-if="store.data?.Limits"
+            v-show="showCaps"
+          >
             <dl>
               <div
                 v-for="[key, value] in [
@@ -627,37 +684,98 @@ async function submit() {
                 <dd>{{ value }}</dd>
               </div>
             </dl>
-          </details>
-          <div class="notice" v-if="!info.Host.Security.SeccompEnabled">
-            <TriangleAlert />
+          </div>
+          <div class="metrics">
+            <button
+              aria-label="查看容器"
+              @click="
+                page = 'Containers';
+                query = '';
+              "
+            >
+              <span><Box />运行中容器<ArrowUpRight class="jump" /></span>
+              <strong
+                >{{ active }} <i>/ {{ containers.length }}</i></strong
+              >
+              <progress
+                aria-label="运行中容器比例"
+                :value="active"
+                :max="containers.length || 1"
+              />
+            </button>
+            <button
+              aria-label="查看本地镜像"
+              @click="
+                page = 'Images';
+                query = '';
+                catalog = false;
+              "
+            >
+              <span><Layers />本地镜像<ArrowUpRight class="jump" /></span>
+              <strong>{{ store.data?.Images?.length || 0 }}</strong>
+              <small>{{ info.Store.GraphDriverName || "—" }} · 存储驱动</small>
+            </button>
             <div>
-              当前未启用 seccomp，请只运行可信镜像。
-              <details>
-                <summary>为什么会有此提示？</summary>
-                <p>
-                  seccomp 用来限制容器可调用的系统接口。若 DSM
-                  内核未编译此功能，安装套件或修改容器设置无法开启它。
-                </p>
-                <p>
-                  当前 AppArmor
-                  {{
-                    info.Host.Security.ApparmorEnabled ? "已启用" : "未启用"
-                  }}。NekoPod
-                  创建的容器默认禁止提权，这些措施无法替代系统调用过滤。
-                </p>
-              </details>
+              <span><MemoryStick />空闲内存</span>
+              <strong
+                >{{ info.Host.MemTotal ? bytes(info.Host.MemFree) : "—" }}
+                <i v-if="info.Host.MemTotal"
+                  >/ {{ bytes(info.Host.MemTotal) }}</i
+                ></strong
+              >
+              <progress
+                aria-label="空闲内存比例"
+                :value="info.Host.MemFree || 0"
+                :max="info.Host.MemTotal || 1"
+              />
+            </div>
+            <div>
+              <span><HardDrive />引擎卷已用空间</span>
+              <strong
+                >{{
+                  info.Store.GraphRootAllocated
+                    ? bytes(info.Store.GraphRootUsed)
+                    : "—"
+                }}
+                <i v-if="info.Store.GraphRootAllocated"
+                  >/ {{ bytes(info.Store.GraphRootAllocated) }}</i
+                ></strong
+              >
+              <progress
+                aria-label="引擎所在卷使用率"
+                :value="info.Store.GraphRootUsed || 0"
+                :max="info.Store.GraphRootAllocated || 1"
+              />
             </div>
           </div>
+          <details
+            class="notice security-note"
+            v-if="!info.Host.Security.SeccompEnabled"
+          >
+            <summary>
+              <TriangleAlert />当前未启用
+              seccomp，请只运行可信镜像。<ChevronRight />
+            </summary>
+            <p>
+              seccomp 限制容器可调用的系统接口。若 DSM
+              内核未编译此功能，安装套件或修改容器设置无法开启它。
+            </p>
+            <p>
+              当前 AppArmor
+              {{
+                info.Host.Security.ApparmorEnabled ? "已启用" : "未启用"
+              }}。默认禁止提权等措施无法替代系统调用过滤。
+            </p>
+          </details>
         </template>
         <div class="notice" v-if="page === 'Pods' && !store.data?.PodMembers">
           <TriangleAlert />请先升级 NekoPod 本机管理服务以启用 Pod。
         </div>
         <small v-if="page === 'Containers' && !store.data?.Rebuild"
-          >编辑与重建需要更新 NekoPod 本机管理服务至 0.6.2 或更高版本。</small
+          >编辑与重建需本机服务 0.6.2 或更高版本。</small
         >
         <small v-if="page === 'Images' && !store.data?.RegistrySearch"
-          >镜像仓库搜索需要将本机管理服务更新到 0.6.3
-          或更高版本。仍可按完整地址拉取。</small
+          >仓库搜索需本机服务 0.6.3 或更高版本。可直接按地址拉取。</small
         >
         <small
           v-if="
@@ -665,7 +783,7 @@ async function submit() {
             store.data?.RegistrySearch &&
             !store.data.RegistryAuth
           "
-          >私有仓库登录需要将本机管理服务更新到 0.6.4 或更高版本。</small
+          >私有仓库登录需本机服务 0.6.4 或更高版本。</small
         >
         <small
           v-if="
@@ -673,290 +791,362 @@ async function submit() {
             store.data?.RegistryAuth &&
             !store.data.RegistryPush
           "
-          >推送镜像需要将本机管理服务更新到 0.6.7 或更高版本。</small
+          >推送镜像需本机服务 0.6.7 或更高版本。</small
         >
-        <div class="tools">
-          <h2>
-            {{ page === "overview" ? "容器" : title }}
-            <small>{{ rows.length }}</small>
-          </h2>
-          <span class="grow"></span
-          ><label class="search"
-            ><Search /><input
-              v-model="query"
-              placeholder="搜索名称或 ID"
-              aria-label="搜索"
-          /></label>
-        </div>
-        <div class="table">
-          <table>
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>
-                  {{
-                    isContainer
-                      ? "镜像"
-                      : page === "Images"
-                        ? "大小"
-                        : page === "Pods"
-                          ? "状态"
-                          : "驱动"
-                  }}
-                </th>
-                <th>
-                  {{
-                    isContainer
-                      ? "状态"
-                      : page === "Images"
-                        ? "关联容器"
-                        : page === "Networks"
-                          ? "子网"
+        <section
+          class="resource-panel"
+          :aria-label="isContainer ? '容器列表' : title"
+        >
+          <div class="tools resource-tools">
+            <h2 v-if="page === 'overview'">
+              容器 <small>{{ containers.length }}</small>
+            </h2>
+            <div
+              v-if="isContainer"
+              class="state-filter"
+              role="group"
+              aria-label="按状态筛选"
+            >
+              <button
+                v-for="[key, text] in states"
+                :key="key"
+                :aria-pressed="stateFilter === key"
+                @click="stateFilter = key"
+              >
+                {{ text }}
+              </button>
+            </div>
+            <small v-else-if="page === 'Images' && resourceRows.length">
+              使用中 {{ resourceRows.filter((r) => r.Containers).length }} /
+              {{ resourceRows.length }}
+            </small>
+            <small v-else-if="page === 'Pods' && resourceRows.length"
+              >运行中
+              {{ resourceRows.filter((r) => r.Status === "Running").length }} /
+              {{ resourceRows.length }}</small
+            >
+            <span class="grow"></span>
+            <small v-if="filtered" class="matches"
+              >{{ rows.length }} 项匹配</small
+            >
+            <div class="search">
+              <Search /><input
+                v-model="query"
+                :placeholder="
+                  isContainer
+                    ? '搜索名称、镜像或 ID'
+                    : page === 'Volumes'
+                      ? '搜索存储卷名称'
+                      : '搜索名称或 ID'
+                "
+                aria-label="搜索"
+                @keydown.esc="query = ''"
+              />
+              <button v-if="query" title="清空搜索" @click="query = ''">
+                <X />
+              </button>
+            </div>
+          </div>
+          <div class="table resource-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>
+                    {{
+                      isContainer
+                        ? "镜像"
+                        : page === "Images"
+                          ? "大小"
                           : page === "Pods"
-                            ? "成员容器"
-                            : "ID"
-                  }}
-                </th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in rows" :key="r.Id || r.Name">
-                <td>
-                  <button
-                    v-if="isContainer && store.data?.ContainerDetails"
-                    type="button"
-                    class="text-link"
-                    title="容器详情"
-                    @click="detailsRow = r"
-                  >
-                    {{ name(r) }}</button><b v-else :title="name(r)">{{
-                    name(r)
-                  }}</b
-                  ><small v-if="r.Id">{{ r.Id.slice(0, 12) }}</small
-                  ><small v-if="isContainer && r.PodName"
-                    >Pod · {{ r.PodName }}</small
-                  >
-                </td>
-                <td :title="r.Image">
-                  {{
-                    isContainer
-                      ? r.Image
-                      : page === "Images"
-                        ? bytes(r.Size)
-                        : page === "Pods"
-                          ? r.Status
+                            ? "状态"
+                            : "驱动"
+                    }}
+                  </th>
+                  <th>
+                    {{
+                      isContainer
+                        ? "状态"
+                        : page === "Images"
+                          ? "关联容器"
+                          : page === "Networks"
+                            ? "子网"
+                            : page === "Pods"
+                              ? "成员容器"
+                              : "ID"
+                    }}
+                  </th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in rows" :key="r.Id || r.Name">
+                  <td>
+                    <div class="resource-name">
+                      <component :is="resourceIcon" />
+                      <div>
+                        <button
+                          v-if="isContainer && store.data?.ContainerDetails"
+                          type="button"
+                          class="text-link"
+                          title="容器详情"
+                          @click="detailsRow = r"
+                        >
+                          {{ name(r) }}</button><b v-else :title="name(r)">{{
+                          name(r)
+                        }}</b
+                        ><small v-if="r.Id">{{ r.Id.slice(0, 12) }}</small
+                        ><small v-if="isContainer && r.PodName"
+                          >Pod · {{ r.PodName }}</small
+                        >
+                      </div>
+                    </div>
+                  </td>
+                  <td :title="r.Image">
+                    <span
+                      v-if="page === 'Pods'"
+                      class="status"
+                      :class="r.Status?.toLowerCase()"
+                      >{{ podStates[r.Status || ""] || r.Status }}</span
+                    >
+                    <template v-else>{{
+                      isContainer
+                        ? r.Image
+                        : page === "Images"
+                          ? bytes(r.Size)
                           : r.Driver
-                  }}
-                </td>
-                <td>
-                  <template v-if="isContainer"
-                    ><span class="status" :class="r.State" :title="r.Status">{{
-                      r.State === "running"
-                        ? "运行中"
-                        : r.State === "exited"
-                          ? "已停止"
-                          : r.State === "paused"
-                            ? "已暂停"
-                            : r.State
-                    }}</span
-                    ><small
-                      v-for="p in r.Ports"
-                      :key="p.host_port + '/' + p.protocol"
-                      >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
-                      {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
-                    ></template
-                  ><button
-                    v-else-if="
-                      page === 'Images' &&
-                      r.Containers &&
-                      store.data?.ContainerDetails
-                    "
-                    class="text-link"
-                    title="查看使用此镜像的容器"
-                    @click="
-                      page = 'Containers';
-                      query = r.Id;
-                    "
-                  >
-                    {{ r.Containers }} 个容器
-                  </button>
-                  <template v-else>{{
-                    page === "Images"
-                      ? r.Containers
-                      : page === "Networks"
-                        ? r.Subnets?.map((s) => s.Subnet).join(", ")
-                        : page === "Pods"
-                          ? (r.Members ?? "—")
-                          : r.Id?.slice(0, 12) || "—"
-                  }}</template>
-                </td>
-                <td>
-                  <div class="ops">
-                    <template v-if="isContainer && r.Owner">
-                      <button
-                        title="打开所属项目"
-                        @click="
-                          owner = r.Owner;
-                          page = 'projects';
-                        "
-                      >
-                        <FolderKanban />{{ r.Service }}
-                      </button>
-                      <button title="日志" @click="open('logs', r)">
-                        <ScrollText />
-                      </button>
-                    </template>
-                    <template v-else-if="isContainer">
-                      <button
-                        v-if="
-                          store.data?.Rebuild &&
-                          r.State !== 'paused' &&
-                          !/^np-backup-[a-f0-9]{24}$/.test(name(r))
-                        "
-                        title="编辑配置"
-                        @click="open('rebuild', r)"
-                      >
-                        <Pencil />
-                      </button>
-                      <button
-                        v-if="r.State === 'running'"
-                        title="停止"
-                        @click="open('stop', r)"
-                      >
-                        <Square /></button
-                      ><button
-                        v-else
-                        title="启动或恢复"
-                        @click="
-                          open(r.State === 'paused' ? 'unpause' : 'start', r)
-                        "
-                      >
-                        <Play />
-                      </button>
-                      <button
-                        v-if="r.State === 'running'"
-                        title="重启"
-                        @click="open('restart', r)"
-                      >
-                        <RotateCw />
-                      </button>
-                      <button
-                        v-if="r.State === 'running'"
-                        title="暂停"
-                        @click="open('pause', r)"
-                      >
-                        <Pause />
-                      </button>
-                      <button title="日志" @click="open('logs', r)">
-                        <ScrollText />
-                      </button>
-                      <button
-                        v-if="r.State === 'running'"
-                        title="统计"
-                        @click="open('stats', r)"
-                      >
-                        <Activity />
-                      </button>
-                      <button
-                        v-else-if="r.State !== 'paused'"
-                        title="删除"
-                        @click="open('rm', r)"
-                      >
-                        <Trash2 />
-                      </button>
-                    </template>
-                    <template v-else-if="page === 'Images'"
-                      ><button
-                        v-if="store.data?.RegistryPush"
-                        title="推送镜像"
-                        @click="pushSource = r"
-                      >
-                        <ArrowUpFromLine /></button
-                      ><button title="创建容器" @click="open('create', r)">
-                        <Plus /></button
-                      ><button
-                        v-if="!r.Containers"
-                        title="删除镜像"
-                        @click="open('rmi', r)"
-                      >
-                        <Trash2 /></button
-                    ></template>
-                    <template v-else-if="page === 'Pods'"
-                      ><template v-if="r.Managed">
-                        <button title="添加容器" @click="open('create', r)">
-                          <Plus />
+                    }}</template>
+                  </td>
+                  <td>
+                    <template v-if="isContainer"
+                      ><span
+                        class="status"
+                        :class="r.State"
+                        :title="r.Status"
+                        >{{
+                          r.State === "running"
+                            ? "运行中"
+                            : r.State === "exited"
+                              ? "已停止"
+                              : r.State === "paused"
+                                ? "已暂停"
+                                : r.State
+                        }}</span
+                      ><small
+                        v-for="p in r.Ports"
+                        :key="p.host_port + '/' + p.protocol"
+                        >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
+                        {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
+                      ></template
+                    ><button
+                      v-else-if="
+                        page === 'Images' &&
+                        r.Containers &&
+                        store.data?.ContainerDetails
+                      "
+                      class="text-link"
+                      title="查看使用此镜像的容器"
+                      @click="
+                        page = 'Containers';
+                        query = r.Id;
+                      "
+                    >
+                      {{ r.Containers }} 个容器
+                    </button>
+                    <template v-else>{{
+                      page === "Images"
+                        ? r.Containers
+                        : page === "Networks"
+                          ? r.Subnets?.map((s) => s.Subnet).join(", ")
+                          : page === "Pods"
+                            ? (r.Members ?? "—")
+                            : r.Id?.slice(0, 12) || "—"
+                    }}</template>
+                  </td>
+                  <td>
+                    <div class="ops">
+                      <template v-if="isContainer && r.Owner">
+                        <button
+                          title="打开所属项目"
+                          @click="
+                            owner = r.Owner;
+                            page = 'projects';
+                          "
+                        >
+                          <FolderKanban />{{ r.Service }}
+                        </button>
+                        <button title="日志" @click="open('logs', r)">
+                          <ScrollText />
+                        </button>
+                      </template>
+                      <template v-else-if="isContainer">
+                        <button
+                          v-if="
+                            store.data?.Rebuild &&
+                            r.State !== 'paused' &&
+                            !/^np-backup-[a-f0-9]{24}$/.test(name(r))
+                          "
+                          title="编辑配置"
+                          @click="open('rebuild', r)"
+                        >
+                          <Pencil />
                         </button>
                         <button
-                          v-if="r.Status !== 'Running'"
-                          title="启动"
-                          @click="open('pod-start', r)"
+                          v-if="r.State === 'running'"
+                          title="停止"
+                          @click="open('stop', r)"
+                        >
+                          <Square /></button
+                        ><button
+                          v-else
+                          title="启动或恢复"
+                          @click="
+                            open(r.State === 'paused' ? 'unpause' : 'start', r)
+                          "
                         >
                           <Play />
                         </button>
                         <button
-                          v-if="
-                            !['Created', 'Exited', 'Stopped'].includes(
-                              r.Status || '',
-                            )
-                          "
-                          title="停止"
-                          @click="open('pod-stop', r)"
+                          v-if="r.State === 'running'"
+                          title="重启"
+                          @click="open('restart', r)"
                         >
-                          <Square />
+                          <RotateCw />
                         </button>
                         <button
-                          v-if="
-                            !r.Members &&
-                            ['Created', 'Exited', 'Stopped'].includes(
-                              r.Status || '',
-                            )
-                          "
+                          v-if="r.State === 'running'"
+                          title="暂停"
+                          @click="open('pause', r)"
+                        >
+                          <Pause />
+                        </button>
+                        <button title="日志" @click="open('logs', r)">
+                          <ScrollText />
+                        </button>
+                        <button
+                          v-if="r.State === 'running'"
+                          title="统计"
+                          @click="open('stats', r)"
+                        >
+                          <Activity />
+                        </button>
+                        <button
+                          v-else-if="r.State !== 'paused'"
                           title="删除"
-                          @click="open('pod-rm', r)"
+                          @click="open('rm', r)"
                         >
                           <Trash2 />
-                        </button> </template
-                      ><small v-else>仅查看</small></template
-                    >
-                    <button
-                      v-else-if="
-                        r.Name !== 'nekopod' &&
-                        !(r.Owner && page === 'Networks')
-                      "
-                      title="删除"
-                      @click="
-                        open(
-                          page === 'Networks' ? 'network-rm' : 'volume-rm',
-                          r,
-                        )
-                      "
-                    >
-                      <Trash2 />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <section class="empty" v-if="!rows.length">
-            <Box />
+                        </button>
+                      </template>
+                      <template v-else-if="page === 'Images'"
+                        ><button
+                          v-if="store.data?.RegistryPush"
+                          title="推送镜像"
+                          @click="pushSource = r"
+                        >
+                          <ArrowUpFromLine /></button
+                        ><button title="创建容器" @click="open('create', r)">
+                          <Plus /></button
+                        ><button
+                          v-if="!r.Containers"
+                          title="删除镜像"
+                          @click="open('rmi', r)"
+                        >
+                          <Trash2 /></button
+                      ></template>
+                      <template v-else-if="page === 'Pods'"
+                        ><template v-if="r.Managed">
+                          <button title="添加容器" @click="open('create', r)">
+                            <Plus />
+                          </button>
+                          <button
+                            v-if="r.Status !== 'Running'"
+                            title="启动"
+                            @click="open('pod-start', r)"
+                          >
+                            <Play />
+                          </button>
+                          <button
+                            v-if="
+                              !['Created', 'Exited', 'Stopped'].includes(
+                                r.Status || '',
+                              )
+                            "
+                            title="停止"
+                            @click="open('pod-stop', r)"
+                          >
+                            <Square />
+                          </button>
+                          <button
+                            v-if="
+                              !r.Members &&
+                              ['Created', 'Exited', 'Stopped'].includes(
+                                r.Status || '',
+                              )
+                            "
+                            title="删除"
+                            @click="open('pod-rm', r)"
+                          >
+                            <Trash2 />
+                          </button> </template
+                        ><small v-else>仅查看</small></template
+                      >
+                      <button
+                        v-else-if="
+                          r.Name !== 'nekopod' &&
+                          !(r.Owner && page === 'Networks')
+                        "
+                        title="删除"
+                        @click="
+                          open(
+                            page === 'Networks' ? 'network-rm' : 'volume-rm',
+                            r,
+                          )
+                        "
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <section class="empty resource-empty" v-if="!rows.length">
+            <div class="empty-icon">
+              <component :is="filtered ? SearchX : resourceIcon" />
+            </div>
             <h2>
               {{
-                query ? "未找到匹配项" : "暂无" + (isContainer ? "容器" : title)
+                filtered
+                  ? "未找到匹配项"
+                  : "暂无" + (isContainer ? "容器" : title)
               }}
             </h2>
-            <button
-              v-if="isContainer && !query"
-              @click="
-                page = 'Images';
-                open('pull');
-              "
-            >
-              <ArrowDownToLine />拉取镜像
-            </button>
+            <button v-if="filtered" @click="clearFilters">清除筛选</button>
+            <template v-else>
+              <p v-if="!isContainer || !store.data?.Images?.length">
+                {{ emptyHint }}
+              </p>
+              <p v-else>选择本地镜像，创建第一个容器。</p>
+              <button
+                v-if="isContainer && !store.data?.Images?.length"
+                @click="
+                  page = 'Images';
+                  open('pull');
+                "
+              >
+                <ArrowDownToLine />拉取镜像
+              </button>
+              <button
+                v-else-if="page === 'Images' && store.data?.RegistrySearch"
+                @click="catalog = true"
+              >
+                <Search />搜索镜像
+              </button>
+            </template>
           </section>
-        </div>
+        </section>
       </template>
     </main>
     <ContainerDetails
@@ -968,10 +1158,15 @@ async function submit() {
         open('logs', $event);
       "
     />
-    <div v-if="toast" class="toast" role="status">{{ toast }}</div>
+    <div v-if="toast" class="toast" role="status">
+      <CheckCircle2 />{{ toast }}
+    </div>
     <div class="shade" v-if="modal" @click.self="close">
       <form
         role="dialog"
+        class="resource-form"
+        :class="{ wide: creating || ['logs', 'stats'].includes(modal) }"
+        :aria-label="label[modal]"
         aria-modal="true"
         @submit.prevent="submit"
         autocomplete="off"
@@ -1028,7 +1223,7 @@ async function submit() {
               重建成功后将移除原容器及其可写层。
             </p>
             <label
-              >输入容器名称 {{ f.Target }} 确认<input
+              >输入 {{ f.Target }} 确认重建<input
                 required
                 v-model="confirmation"
                 autocomplete="off"
@@ -1088,14 +1283,11 @@ async function submit() {
                   </option>
                 </select></label
               >
-              <small v-if="f.Pod"
-                >共享 Pod 的网络和端口。内存限制和 CPU 权重按容器生效。</small
-              >
+              <small v-if="f.Pod">网络和端口由 Pod 统一管理。</small>
             </template>
             <template v-if="modal === 'pod-create' || (creating && !f.Pod)">
               <small v-if="modal === 'pod-create'"
-                >成员共享网络和端口，资源限制按容器设置。删除 Pod
-                前需先移除成员。</small
+                >成员共享网络和端口，删除 Pod 前需先移除成员。</small
               >
               <label
                 >网络<select v-model="f.Network">
@@ -1146,8 +1338,10 @@ async function submit() {
                 >运行时代理需要本机管理服务 0.6.8 或更高版本。</small
               >
               <ShareFolders v-if="store.data?.ShareMounts" v-model="f.Shares" />
-              <details :open="rebuild">
-                <summary>资源、命名卷与启动参数</summary>
+              <details class="advanced-settings" :open="rebuild">
+                <summary>
+                  <Activity />资源、命名卷与启动参数 <ChevronRight />
+                </summary>
                 <div class="pair">
                   <label v-if="store.data?.Limits?.Quota"
                     >CPU 上限（1000 = 1 核）
@@ -1199,7 +1393,11 @@ async function submit() {
                   /></label>
                 </div>
                 <label class="check"
-                  ><input type="checkbox" v-model="f.ReadOnly" />只读挂载</label
+                  ><input
+                    type="checkbox"
+                    :disabled="!f.Volume"
+                    v-model="f.ReadOnly"
+                  />只读挂载</label
                 >
                 <label v-if="rebuild && original?.ArgumentCount" class="check"
                   ><input
@@ -1215,8 +1413,7 @@ async function submit() {
                 </label>
                 <label
                   >环境变量（每行 KEY=value）<small v-if="rebuild"
-                    >只写变量名保留原值，填写 KEY=value
-                    替换，删除整行移除。</small
+                    >仅填变量名保留原值，删除整行移除变量。</small
                   ><textarea v-model="f.env" spellcheck="false"></textarea>
                 </label>
               </details> </template
@@ -1226,6 +1423,9 @@ async function submit() {
           }}</pre>
           <p class="notice" v-else-if="modal === 'volume-rm'">
             卷内数据将永久删除。请输入卷名确认。
+          </p>
+          <p v-else-if="!pending && modal === 'rm'" class="notice">
+            容器可写层的数据将被删除。挂载的存储卷和共享目录会保留。
           </p>
           <p v-else-if="!pending">确定要{{ label[modal] }}？</p>
           <input
@@ -1250,6 +1450,10 @@ async function submit() {
           ><button
             v-if="(!rebuild || original) && !['logs', 'stats'].includes(modal)"
             class="primary"
+            :class="{
+              destructive:
+                modal === 'rm' || modal === 'rmi' || modal.endsWith('-rm'),
+            }"
             :disabled="
               pending ||
               (!!preview && confirmation !== f.Target) ||

@@ -20,7 +20,13 @@ function close() {
 }
 </script>
 <template>
-  <button type="button" :title="label" :aria-label="label" @click="open">
+  <button
+    class="proxy-button"
+    type="button"
+    :title="label"
+    :aria-label="label"
+    @click="open"
+  >
     <Cable />
   </button>
   <Teleport to="#dialogs">
@@ -44,18 +50,30 @@ function close() {
   </Teleport>
 </template>
 <style scoped>
+.proxy-button {
+  min-height: 34px;
+  min-width: 34px;
+  padding: 7px;
+  color: var(--muted);
+  background: var(--surface, var(--bg));
+}
+.proxy-button:hover {
+  color: var(--blue);
+  background: var(--tint);
+}
+
 dialog {
   width: min(680px, 94vw);
   max-height: 90vh;
-  background: var(--bg);
+  background: var(--surface, var(--bg));
   color: var(--fg);
   border: 1px solid var(--line);
   padding: 18px 22px;
   border-radius: 12px;
-  box-shadow: 0 18px 70px #09193140;
+  box-shadow: var(--shadow, 0 18px 70px #09193140);
 }
 dialog::backdrop {
-  background: #0c1d3659;
+  background: #08152d70;
 }
 dialog :deep(.tools) {
   margin-top: 0;

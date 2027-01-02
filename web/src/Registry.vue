@@ -10,9 +10,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
+  Settings2,
+  Package,
+  X,
   LoaderCircle,
 } from "@lucide/vue";
 import { call, useEngine } from "./store";
+import ChoiceMenu from "./ChoiceMenu.vue";
 import PrivateRegistry from "./PrivateRegistry.vue";
 import PullConnection from "./PullConnection.vue";
 
@@ -85,6 +89,36 @@ function reset() {
 }
 const hosts = ref<string[]>([]);
 const accountError = ref("");
+const sources = computed(() => [
+  { value: "docker.io", label: "Docker Hub", hint: "公开仓库" },
+  { value: "quay.io", label: "Quay.io", hint: "公开仓库" },
+  ...hosts.value.map((h) => ({
+    value: "private:" + h,
+    label: h,
+    hint: "已登录仓库",
+  })),
+]);
+const connectionOpen = ref(false);
+const routeLabel = computed(() =>
+  !proxy.value
+    ? "自动匹配"
+    : proxy.value === "@direct"
+      ? "仅本次直连"
+      : proxy.value.startsWith("@") && proxy.value !== "@"
+        ? proxy.value.slice(1)
+        : "临时代理",
+);
+async function inspectConnection() {
+  connectionOpen.value = true;
+  await nextTick();
+  connection.value?.focusMethod();
+}
+function clearSearch() {
+  term.value = "";
+  reset();
+  if (site.value) privateList.value?.catalog();
+}
+
 const site = computed(() =>
   source.value.startsWith("private:") ? source.value.slice(8) : "",
 );
@@ -164,6 +198,10 @@ function selectRepo(name: string) {
   load(name, 1);
 }
 function search() {
+  if (proxy.value === "@") {
+    inspectConnection();
+    return;
+  }
   if (site.value) {
     const value = term.value.trim();
     if (!value) privateList.value?.catalog();
@@ -195,34 +233,51 @@ function selectTag(t: Tag) {
   <section class="catalog">
     <form class="lookup" @submit.prevent="search" autocomplete="off">
       <div class="query">
-        <select v-model="source" :title="site || source" aria-label="镜像来源">
-          <option value="docker.io">Docker Hub</option>
-          <option value="quay.io">Quay.io</option>
-          <optgroup v-if="hosts.length" label="已登录仓库">
-            <option
-              v-for="host in hosts"
-              :key="host"
-              :value="'private:' + host"
-            >
-              私有 · {{ host }}
-            </option>
-          </optgroup>
-        </select>
-        <label class="search"
-          ><Search /><input
+        <ChoiceMenu
+          v-model="source"
+          :items="sources"
+          label="镜像来源"
+          class="sources"
+        />
+        <div class="search query-field">
+          <Search /><input
             v-model="term"
             :placeholder="
-              site ? '镜像路径，如 team/app' : '搜索关键词或命名空间/镜像名'
+              site ? '镜像路径，如 team/app' : '搜索镜像或输入仓库路径'
             "
             :aria-label="site ? '私有镜像路径' : '搜索镜像仓库'"
             :maxlength="site ? 255 : 220"
             :required="!site"
-        /></label>
+          /><button
+            v-if="term"
+            type="button"
+            title="清空搜索"
+            @click="clearSearch"
+          >
+            <X />
+          </button>
+        </div>
         <button class="primary" :disabled="busy || (!site && !term.trim())">
           {{ site ? (term.trim() ? "查询标签" : "浏览目录") : "搜索" }}
         </button>
+        <button
+          type="button"
+          title="仓库连接"
+          aria-label="仓库连接"
+          class="route"
+          :aria-expanded="connectionOpen"
+          @click="connectionOpen = !connectionOpen"
+        >
+          <Settings2 /><span>{{ routeLabel }}</span>
+        </button>
       </div>
-      <PullConnection ref="connection" v-model="proxy" label="仓库连接" />
+      <div
+        class="route-settings"
+        v-show="connectionOpen"
+        @invalid.capture="connectionOpen = true"
+      >
+        <PullConnection ref="connection" v-model="proxy" label="仓库连接" />
+      </div>
     </form>
     <div v-if="accountError" class="notice" role="alert">
       {{ accountError }}<button @click="refreshHosts">刷新登录列表</button>
@@ -272,7 +327,7 @@ function selectTag(t: Tag) {
       <div v-else-if="error" class="notice" role="alert">
         <span>{{ error }}</span><span class="grow" /><button
           v-if="store.data?.ProxyProfiles"
-          @click="connection?.focusMethod()"
+          @click="inspectConnection"
         >
           检查代理</button
         ><button @click="load(repo, activePage)">重试</button>
@@ -301,10 +356,11 @@ function selectTag(t: Tag) {
         <div class="results" ref="list">
           <template v-if="!repo">
             <div
-              class="line item"
+              class="line item repo-item"
               v-for="item in current.Repositories"
               :key="item.Name"
             >
+              <span class="repo-icon"><Package /></span>
               <div class="grow">
                 <div class="line heading">
                   <strong>{{ item.Name }}</strong><span
@@ -314,7 +370,7 @@ function selectTag(t: Tag) {
                   >
                 </div>
                 <p v-if="item.Description">{{ item.Description }}</p>
-                <small class="line" v-if="source === 'docker.io'"
+                <small class="line counts" v-if="source === 'docker.io'"
                   ><Star />{{ count.format(item.Stars) }}<ArrowDownToLine />{{
                     count.format(item.Pulls)
                   }}
@@ -329,11 +385,12 @@ function selectTag(t: Tag) {
               ><button @click="selectRepo(item.Name)"><Tags />查看标签</button>
             </div>
             <p v-if="!current.Repositories.length" class="empty">
-              未找到公开镜像，请更换关键词或来源。
+              未找到镜像，请更换关键词或来源。
             </p>
           </template>
           <template v-else>
             <div class="line item" v-for="tag in current.Tags" :key="tag.Name">
+              <span class="repo-icon"><Tags /></span>
               <div class="grow">
                 <div class="line heading">
                   <strong>{{ tag.Name }}</strong><small v-if="tag.Size > 0">{{
@@ -361,15 +418,15 @@ function selectTag(t: Tag) {
                 <ArrowDownToLine />拉取
               </button>
             </div>
-            <p v-if="!current.Tags.length" class="empty">未找到可用标签。</p>
+            <p v-if="!current.Tags.length" class="empty">未找到可用标签</p>
           </template>
         </div>
       </template>
-      <div v-else-if="!repo" class="empty">
-        <Globe />
+      <div v-else-if="!repo" class="discovery">
+        <span class="globe"><Globe /></span>
         <h2>搜索公开镜像</h2>
-        <small>输入关键词搜索，或填写命名空间和镜像名查看标签。</small>
-        <div class="line">
+        <p>输入 <code>命名空间/镜像名</code> 可直接查看标签。</p>
+        <div class="line examples">
           <button
             v-for="example in ['nginx', 'busybox', 'redis']"
             :key="example"
@@ -378,14 +435,9 @@ function selectTag(t: Tag) {
               search();
             "
           >
-            {{ example }}
+            <Search />{{ example }}
           </button>
         </div>
-        <small v-if="store.data?.PrivateCatalog">{{
-          hosts.length
-            ? "在「镜像来源」中选择已登录仓库，浏览私有镜像。"
-            : "要浏览私有镜像，请先点击「仓库登录」。"
-        }}</small>
       </div>
       <button v-else @click="load(repo, tagPage)">重新查询标签</button>
     </template>
@@ -397,16 +449,20 @@ function selectTag(t: Tag) {
   flex-direction: column;
   min-width: 0;
   gap: 12px;
-  margin-top: 18px;
+  margin-top: 16px;
+  container-type: inline-size;
 }
 .lookup {
   display: grid;
-  align-items: start;
-  grid-template-columns: minmax(0, 1fr) minmax(218px, 29%);
-  gap: 18px;
+  gap: 12px;
   width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface, var(--bg));
+  border-radius: var(--radius, 12px);
   box-shadow: none;
   max-height: none;
+  min-width: 0;
 }
 .query,
 .line,
@@ -417,27 +473,138 @@ function selectTag(t: Tag) {
 }
 .query {
   min-width: 0;
-  padding-top: 25px;
-  align-self: start;
+  display: grid;
+  grid-template-columns: minmax(120px, 20%) minmax(0, 1fr) auto auto;
+  align-items: center;
 }
-.query select {
-  max-width: 36%;
-  text-overflow: ellipsis;
+.query .primary {
+  padding-inline: 20px;
 }
-.search,
+.query > button,
+.query .search input,
+.sources :deep(.trigger) {
+  height: 36px;
+}
+.query-field,
 .grow {
   flex: 1;
   min-width: 0;
 }
-.search input {
+.query .search input {
   width: 100%;
+  padding-right: 34px;
 }
-.lookup :deep(.connection small:not(.error)) {
-  display: none;
+.query-field button {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  min-height: 0;
+  padding: 4px;
+  border: 0;
+}
+.query-field button svg {
+  position: static;
+  width: 15px;
+  height: 15px;
+}
+.route {
+  font-size: 13px;
+  max-width: 145px;
+}
+.route span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.route[aria-expanded="true"] {
+  color: var(--blue);
+  background: var(--tint);
+  border-color: transparent;
+}
+.route-settings {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.route-settings :deep(.connection) {
+  max-width: 460px;
+  min-width: 0;
+}
+.discovery {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  min-height: min(60vh, 445px);
+  padding: 36px 12px;
+}
+.globe {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border-radius: 20px;
+  background: var(--tint);
+  color: var(--blue);
+  margin-bottom: 9px;
+}
+.globe svg {
+  width: 30px;
+  height: 30px;
+  stroke-width: 1.6;
+}
+.discovery h2 {
+  font-size: 17px;
+}
+.discovery p {
+  margin: 0;
+}
+.examples {
+  margin: 10px 0;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.examples button {
+  font:
+    13px/1.4 ui-monospace,
+    monospace;
+  background: var(--surface, var(--bg));
+  border-radius: 20px;
+  gap: 6px;
+  padding: 7px 13px;
+}
+.examples button:hover {
+  background: var(--tint);
+}
+.examples svg {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+.repo-icon {
+  color: var(--blue);
+  display: grid;
+  place-items: center;
+  background: var(--tint);
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+}
+.repo-item .repo-icon {
+  align-self: flex-start;
+}
+.repo-icon svg {
+  width: 18px;
+  height: 18px;
 }
 .results {
   border: 1px solid var(--line);
-  border-radius: 9px;
+  background: var(--surface, var(--bg));
+  border-radius: var(--radius, 12px);
   max-height: max(240px, calc(100dvh - 237px));
   overflow: auto;
 }
@@ -446,13 +613,13 @@ function selectTag(t: Tag) {
 }
 .item {
   padding: 13px 16px;
-  gap: 18px;
+  gap: 12px;
 }
 .item + .item {
   border-top: 1px solid var(--line);
 }
 .item:hover {
-  background: var(--nav);
+  background: var(--surface-hover, var(--nav));
 }
 .heading {
   flex-wrap: wrap;
@@ -470,6 +637,9 @@ p {
 }
 .official {
   color: var(--blue);
+  background: var(--tint);
+  padding: 2px 6px;
+  border-radius: 5px;
   gap: 4px;
   font-size: 12px;
 }
@@ -502,24 +672,84 @@ small svg {
 .manual input {
   flex: 1;
 }
-@media (max-width: 960px) {
-  .lookup {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+.counts {
+  gap: 5px;
+}
+.counts svg + svg {
+  margin-left: 9px;
+}
+.item button,
+.manual button,
+.line > button {
+  font-size: 13px;
+}
+.item button {
+  padding: 6px 10px;
+  gap: 6px;
+}
+.catalog > .notice {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@container (max-width:660px) {
+  .route span {
+    display: none;
   }
-  .query {
-    padding-top: 0;
-  }
-  .lookup :deep(.method label) {
-    display: flex;
-    align-items: center;
-    white-space: nowrap;
-  }
-  .heading {
-    gap: 4px;
+  .route {
+    padding: 7px;
   }
   .item {
     padding: 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .item .grow {
+    flex-basis: calc(100% - 50px);
+  }
+  .item .repo-icon {
+    align-self: flex-start;
+  }
+  .item > button:first-of-type {
+    margin-left: 42px;
+  }
+  .catalog > .line:not(.pager) {
+    flex-wrap: wrap;
+  }
+}
+@container (max-width:460px) {
+  .query {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .sources {
+    grid-area: 1/1;
+  }
+  .route {
+    grid-area: 1/2;
+    justify-self: end;
+    width: 100%;
+  }
+  .query .primary {
+    padding-inline: 12px;
+  }
+  .query .search input {
+    font-size: 13px;
+  }
+  .lookup {
+    padding: 9px;
+  }
+  .pager {
+    gap: 6px;
+  }
+  .pager small {
+    flex: 1;
+    min-width: 0;
+  }
+  .pager .grow {
+    display: none;
+  }
+  .item > button:first-of-type {
+    margin-left: 0;
   }
 }
 </style>

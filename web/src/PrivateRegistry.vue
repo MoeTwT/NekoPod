@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import {
+  Package,
   ArrowLeft,
   ArrowDownToLine,
   ChevronLeft,
@@ -132,7 +133,7 @@ function pull(suffix: string) {
 }
 </script>
 <template>
-  <div class="bar">
+  <div class="bar address">
     <button v-if="repo" @click="back"><ArrowLeft />返回目录</button>
     <LockKeyhole v-else />
     <strong>{{ host }}{{ repo ? "/" + repo : "" }}</strong>
@@ -179,6 +180,7 @@ function pull(suffix: string) {
     </div>
     <div class="entries">
       <div v-for="item in visible" :key="item.Name" class="bar entry">
+        <span class="repo-icon"><Tags v-if="repo" /><Package v-else /></span>
         <div class="name">
           <strong>{{ item.Name }}</strong>
           <template v-if="item.detail">
@@ -219,7 +221,7 @@ function pull(suffix: string) {
             ? "本页没有匹配结果"
             : repo
               ? "未找到可用标签"
-              : "没有可见的镜像，可输入镜像路径直接查询标签。"
+              : "未列出镜像，可输入镜像路径查询标签。"
         }}
       </p>
     </div>
@@ -253,7 +255,8 @@ function pull(suffix: string) {
 }
 .entries {
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius, 12px);
+  background: var(--surface, var(--bg));
   max-height: max(230px, calc(100dvh - 295px));
   overflow: auto;
 }
@@ -264,7 +267,7 @@ function pull(suffix: string) {
   border-top: 1px solid var(--line);
 }
 .entry:hover {
-  background: var(--nav);
+  background: var(--surface-hover, var(--nav));
 }
 .name small,
 code {
@@ -276,16 +279,62 @@ code {
   color: var(--muted);
   user-select: all;
 }
-@media (max-width: 700px) {
+@container (max-width: 620px) {
   .entry {
     flex-wrap: wrap;
     padding: 10px;
   }
   .entry .name {
-    flex-basis: 100%;
+    flex-basis: calc(100% - 48px);
   }
   .pager small {
     display: none;
+  }
+}
+
+.address {
+  padding: 5px 0;
+}
+.address > svg {
+  color: var(--blue);
+}
+.address button:last-child {
+  padding: 6px;
+}
+.repo-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--blue);
+  background: var(--tint);
+}
+.entry button {
+  padding: 6px 10px;
+  font-size: 13px;
+  gap: 6px;
+}
+.entry {
+  gap: 12px;
+}
+.pager span {
+  white-space: nowrap;
+}
+code {
+  overflow-wrap: anywhere;
+}
+@container (max-width:420px) {
+  .address {
+    flex-wrap: wrap;
+  }
+  .address strong {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .pager {
+    gap: 5px;
   }
 }
 </style>

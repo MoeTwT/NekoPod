@@ -325,6 +325,7 @@ type Network struct {
 }
 
 type Snapshot struct {
+	FolderBrowser    bool
 	ContainerDetails bool
 	TransparentProxy bool
 	RuntimeProxy     bool
@@ -414,6 +415,7 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.RegistryCA = true
 	s.RegistryPush = true
 	s.RuntimeProxy = true
+	s.FolderBrowser = true
 	s.ContainerDetails = true
 	s.TransparentProxy = tcpproxy.Installed()
 	s.ProjectDirectory = true

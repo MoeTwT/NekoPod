@@ -16,6 +16,6 @@ Version 0.6.6 adds [custom registry CAs](docs/USER_GUIDE.md#仓库-ca-证书). U
 
 Version 0.6.7 adds [image push](docs/USER_GUIDE.md#推送本地镜像), [Compose project directories](docs/COMPOSE.md#项目目录与配置另存), relative mounts, custom container names and numeric users. Update the SPK and local helper. DSM admins can use a direct same-subnet private IP or an HTTPS domain. HTTP is unencrypted. Public IP literals and HTTP domains are blocked. MCP requires HTTPS.
 
-Version 0.6.9 can read an existing Compose file from an authorized NAS directory, preview resolved mounts, show container details and find containers by image. Optional transparent proxying covers IPv4 TCP on individual containers and Compose services. Update both the SPK and local helper.
+Version 0.6.10 lets DSM administrators browse visible local shares and authorize a Compose subfolder over HTTPS. You can read an existing Compose file from an authorized NAS directory, preview resolved mounts, show container details and find containers by image. Optional transparent proxying covers IPv4 TCP on individual containers and Compose services. Update both the SPK and local helper.
 
 Version 0.6.8 adds [runtime proxy settings](docs/PROXY.md#容器运行时代理) for containers, Pod members and Compose services. Update both the SPK and the local helper. Apps must support proxy environment variables. Credentials are excluded and existing containers require a rebuild to apply changes.

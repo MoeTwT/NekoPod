@@ -59,7 +59,15 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div v-if="job?.ID" class="transfer" role="status">
+  <div
+    v-if="job?.ID"
+    class="transfer"
+    :class="{
+      failed: job.Error || job.Canceled,
+      complete: job.Done && !job.Error && !job.Canceled,
+    }"
+    role="status"
+  >
     <LoaderCircle v-if="!job.Done" class="spin" /><CircleAlert
       v-else-if="job.Error || job.Canceled"
     /><CircleCheck v-else class="success" />
@@ -103,9 +111,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: var(--nav);
+  background: var(--surface, var(--bg));
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius, 10px);
   padding: 10px 13px;
   margin: 14px 0 0;
   font-size: 13px;
@@ -125,5 +133,37 @@ code {
 }
 .success {
   color: var(--good);
+}
+
+.transfer > svg {
+  color: var(--blue);
+}
+.transfer.complete > svg {
+  color: var(--good);
+}
+.transfer.failed > svg,
+.transfer.failed strong {
+  color: var(--warn);
+}
+.transfer button {
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.transfer button[title] {
+  padding: 5px;
+  border-color: transparent;
+  background: transparent;
+}
+@media (max-width: 760px) {
+  .transfer {
+    flex-wrap: wrap;
+  }
+  .transfer .grow {
+    flex-basis: calc(100% - 32px);
+  }
+  .transfer span {
+    display: block;
+    margin: 2px 0 0;
+  }
 }
 </style>

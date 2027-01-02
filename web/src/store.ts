@@ -46,6 +46,7 @@ type Snapshot = Record<Page, Row[]> & {
   TransparentProxy?: boolean;
   ContainerDetails?: boolean;
   ProjectDirectory?: boolean;
+  FolderBrowser?: boolean;
   ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
   PodCreation: boolean;
@@ -83,7 +84,14 @@ export function checkAccess(status: number) {
     );
 }
 export async function call(data: object, signal?: AbortSignal) {
-  const r = await packageRequest("engine", data, signal);
+  const action = "Action" in data ? data.Action : "";
+  const r = await packageRequest(
+    action === "folder-grant" || action === "folder-revoke"
+      ? "folders"
+      : "engine",
+    data,
+    signal,
+  );
   checkAccess(r.status);
   if (r.status === 503)
     throw new Error("引擎服务未连接，请检查管理员初始化和服务状态");

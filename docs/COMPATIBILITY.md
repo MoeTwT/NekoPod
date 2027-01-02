@@ -18,3 +18,7 @@
 | 镜像拉取连接 | 本次直连 Docker Hub 超时，经本机 HTTP 和 SOCKS5 代理成功拉取 BusyBox。HTTPS 代理及认证代理未实测 |
 
 [上游支持政策](https://github.com/podman-container-tools/community/blob/main/SUPPORT.md)列出 Podman 5.8 维护至 2027-06-07。Podman 6 移除了 cgroup v1 与 iptables 支持，不可在此机型上直接替换。
+
+### 0.6.10 项目目录
+
+在上述 DSM 实机只读核对 SMB 共享清单及现有项目授权。网页选择新项目目录需同版本本机管理服务，新增和撤销授权需 HTTPS。SMB 清单格式不同或不可用时可使用本机预设授权。新版写入授权仅完成模拟测试，参见[验收记录](TESTING.md)。

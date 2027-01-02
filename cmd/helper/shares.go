@@ -28,7 +28,7 @@ type sharePolicy struct {
 }
 
 // The service working directory and data are private to root. There is no
-// HTTP write API for grants, and the policy cannot set a host path prefix.
+// HTTP write API for shares.json, and the policy cannot set a host path prefix.
 var shares = sharePolicy{file: "data/shares.json", root: "/", mounts: "/proc/self/mountinfo"}
 var errPolicy = errors.New("共享目录授权文件无效，请检查 data/shares.json 的内容、所有者和权限")
 
@@ -132,6 +132,7 @@ func (p sharePolicy) checkPath(path string, volumes map[string]bool, project gra
 }
 
 type choice struct {
+	ProjectOnly  bool     `json:",omitempty"`
 	ComposeFiles []string `json:",omitempty"`
 	grant
 	Problem string
@@ -155,12 +156,7 @@ func (p sharePolicy) list() ([]choice, error) {
 		if e := p.available(g.Path, volumes); e != nil {
 			c.Problem = e.Error()
 		} else {
-			for _, name := range composeSources {
-				st, err := os.Lstat(filepath.Join(p.root, g.Path, name))
-				if err == nil && st.Mode().IsRegular() && st.Sys().(*syscall.Stat_t).Nlink == 1 && st.Size() > 0 && st.Size() <= 128<<10 {
-					c.ComposeFiles = append(c.ComposeFiles, name)
-				}
-			}
+			c.ComposeFiles = p.sources(g.Path)
 		}
 		list = append(list, c)
 	}
@@ -199,4 +195,15 @@ func (p sharePolicy) check(req []engine.ShareMount) error {
 		}
 	}
 	return nil
+}
+
+func (p sharePolicy) sources(dir string) []string {
+	var names []string
+	for _, name := range composeSources {
+		st, err := os.Lstat(filepath.Join(p.root, dir, name))
+		if err == nil && st.Mode().IsRegular() && st.Sys().(*syscall.Stat_t).Nlink == 1 && st.Size() > 0 && st.Size() <= 128<<10 {
+			names = append(names, name)
+		}
+	}
+	return names
 }

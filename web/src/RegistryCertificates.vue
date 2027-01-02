@@ -188,7 +188,7 @@ function submit() {
     >
       <form v-if="active" @submit.prevent="submit" autocomplete="off">
         <header>
-          <h2>{{ title }}</h2>
+          <h2><ShieldCheck />{{ title }}</h2>
           <span class="grow"></span
           ><button
             type="button"
@@ -204,10 +204,12 @@ function submit() {
           <p v-if="message" role="status" class="ok">{{ message }}</p>
           <template v-if="mode === 'list'">
             <small
-              >按仓库地址和端口匹配，供本机管理员共用。退出仓库登录后仍保留
-              CA。</small
+              >CA
+              按仓库地址和端口匹配，由本机管理员共用。退出登录后仍保留。</small
             >
-            <p v-if="!entries.length && loaded">尚未配置自定义 CA</p>
+            <p v-if="!entries.length && loaded" class="blank">
+              <ShieldCheck />尚未配置自定义 CA
+            </p>
             <div v-for="item in entries" :key="item.Host" class="site">
               <div class="line">
                 <strong>{{ item.Host }}</strong><small
@@ -293,8 +295,8 @@ function submit() {
               <code>SHA-256 {{ c.Fingerprint }}</code>
             </section>
             <small
-              >将通过 HTTPS
-              检查仓库，不发送仓库登录凭据。保存后，登录、浏览和拉取都会信任这些
+              >验证通过 HTTPS
+              进行，不发送登录凭据。保存后，登录、浏览和拉取均信任这些
               CA。</small
             >
             <label class="check"
@@ -309,7 +311,7 @@ function submit() {
             <strong>{{ site }}</strong>
             <p class="notice">
               将移除该仓库的全部自定义
-              CA，保留登录信息。如果系统不信任其证书，浏览、拉取和项目部署可能失败。
+              CA，保留登录信息。系统若不信任其证书，浏览、拉取和部署可能失败。
             </p>
           </template>
           <fieldset
@@ -366,14 +368,39 @@ dialog {
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--fg);
-  box-shadow: 0 16px 60px #0919313d;
+}
+dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+dialog h2 svg {
+  color: var(--blue);
+  width: 18px;
+  height: 18px;
+}
+dialog header > button:last-child {
+  padding: 6px;
+  border-color: transparent;
+  background: transparent;
+}
+dialog header > button:last-child:hover {
+  background: var(--tint);
+}
+dialog {
+  box-shadow: var(--shadow);
+}
+dialog footer {
+  background: var(--nav);
 }
 dialog::backdrop {
-  background: #0c1d3659;
+  background: #07122280;
 }
 form {
   width: 100%;
   max-height: 91vh;
+  box-shadow: none;
 }
 article {
   overflow-wrap: anywhere;
@@ -388,6 +415,7 @@ article {
 }
 .file input {
   flex: 1;
+  min-width: 0;
   font-size: 12px;
 }
 .check {
@@ -427,5 +455,53 @@ fieldset {
   padding: 0;
   border: 0;
   min-width: 0;
+}
+
+.site .line button {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.site .line:last-child button:last-child:hover {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.site details {
+  font-size: 13px;
+}
+.warning {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--warnbg);
+}
+.file {
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--nav);
+}
+.file svg {
+  color: var(--blue);
+}
+.file input {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+textarea {
+  width: 100%;
+  min-height: 120px;
+}
+
+.blank {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  padding: 34px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.blank svg {
+  height: 26px;
+  width: 26px;
 }
 </style>
