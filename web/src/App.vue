@@ -38,8 +38,16 @@ import {
   Bot,
   Pencil,
 } from "@lucide/vue";
-import { useEngine, call, type Page, type Row, type ShareMount } from "./store";
+import {
+  useEngine,
+  call,
+  type Page,
+  type Row,
+  type ShareMount,
+  type ProxySettings,
+} from "./store";
 import ShareFolders from "./ShareFolders.vue";
+import RuntimeProxy from "./RuntimeProxy.vue";
 import PullConnection from "./PullConnection.vue";
 import ProxyButton from "./ProxyButton.vue";
 import Registry from "./Registry.vue";
@@ -129,6 +137,7 @@ const empty = () => ({
   HostPort: 0,
   Loopback: true,
   Proxy: "",
+  RuntimeProxy: undefined as ProxySettings | undefined,
   args: "",
   env: "",
 });
@@ -349,6 +358,9 @@ async function submit() {
           Revision: original.value.Revision,
           Spec: {
             ...spec,
+            ...(spec.RuntimeProxy
+              ? { RuntimeProxy: { ...spec.RuntimeProxy } }
+              : {}),
             ...(spec.Shares
               ? { Shares: spec.Shares.map((row) => ({ ...row })) }
               : {}),
@@ -450,7 +462,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.7 · 预览版</small>
+        ><small>v0.6.8 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -1080,6 +1092,15 @@ async function submit() {
               >
             </template>
             <template v-if="creating">
+              <RuntimeProxy
+                v-if="store.data?.RuntimeProxy"
+                v-model="f.RuntimeProxy"
+                :network="f.Pod ? '' : f.Network"
+                :disabled="pending"
+              />
+              <small v-else-if="store.data?.ProxyProfiles"
+                >运行时代理需要本机管理服务 0.6.8 或更高版本。</small
+              >
               <ShareFolders v-if="store.data?.ShareMounts" v-model="f.Shares" />
               <details :open="rebuild">
                 <summary>资源、命名卷与启动参数</summary>

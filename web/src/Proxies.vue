@@ -136,7 +136,7 @@ function submit() {
   <section v-else class="proxies">
     <div class="tools">
       <h2>
-        镜像拉取代理 <small>{{ data?.Profiles.length || 0 }}</small>
+        代理配置 <small>{{ data?.Profiles.length || 0 }}</small>
       </h2>
       <span class="grow" /><button
         :disabled="busy"
@@ -200,7 +200,7 @@ function submit() {
     <details>
       <summary>连接规则</summary>
       <p>
-        本次选择优先，其次按项目、仓库和默认代理匹配。仓库按完整主机名和端口匹配。自动模式下，未匹配或命中绕过规则时直连。
+        容器运行时可单独复制无认证代理地址。镜像拉取以本次选择优先，其次按项目、仓库和默认代理匹配。仓库按完整主机名和端口匹配。自动模式下，未匹配或命中绕过规则时直连。
       </p>
       <p>
         失败时最多使用一次指定的备用代理，不自动切回直连。测试仅检查当前代理能否连接

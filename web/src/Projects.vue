@@ -19,9 +19,16 @@ import {
   RefreshCw,
   Trash2,
 } from "@lucide/vue";
-import { call, useEngine, type Row, type ShareMount } from "./store";
+import {
+  call,
+  useEngine,
+  type Row,
+  type ShareMount,
+  type ProxySettings,
+} from "./store";
 import ShareFolders from "./ShareFolders.vue";
 import RegistryAccounts from "./RegistryAccounts.vue";
+import RuntimeProxy from "./RuntimeProxy.vue";
 import PullConnection from "./PullConnection.vue";
 import ComposeEditor from "./ComposeEditor.vue";
 type Project = {
@@ -33,6 +40,7 @@ type Project = {
   Rollback: boolean;
 };
 type Preview = {
+  RuntimeProxy?: ProxySettings;
   ContainerName?: string;
   User?: string;
   Name: string;
@@ -64,7 +72,10 @@ const filenames = {
   EnvFile: ".env",
 };
 type FileKey = keyof typeof filenames;
-type Files = Record<FileKey, string> & { Directory?: string };
+type Files = Record<FileKey, string> & {
+  Directory?: string;
+  RuntimeProxy?: ProxySettings;
+};
 type Choice = { Path: string; Writable: boolean; Problem: string };
 const directories = ref<Choice[]>([]),
   exportConfirm = ref(false);
@@ -274,6 +285,8 @@ function close() {
   load();
 }
 async function save() {
+  if (files.value.RuntimeProxy && !files.value.RuntimeProxy.Endpoint)
+    throw Error("请填写运行时代理地址，或选择不注入代理变量");
   const contents = JSON.stringify([name.value, files.value]);
   const p: Project = await api("save", {
     Target: name.value,
@@ -668,6 +681,12 @@ function download() {
               取消
             </button>
           </div>
+          <RuntimeProxy
+            v-if="store.data?.RuntimeProxy"
+            v-model="files.RuntimeProxy"
+            project
+            :disabled="working"
+          />
           <ShareFolders
             v-if="store.data?.ShareMounts && file !== 'EnvFile'"
             compose
@@ -700,6 +719,13 @@ function download() {
               <span v-if="s.CPUMilli"> · {{ s.CPUMilli / 1000 }} 核</span>
               <span v-if="s.PidsLimit"> · 最多 {{ s.PidsLimit }} 个进程</span>
               <span v-if="s.Mounts?.length"> · {{ s.Mounts.join("、") }}</span>
+              <div v-if="s.RuntimeProxy">
+                运行时代理 {{ s.RuntimeProxy.Endpoint
+                }}<template v-if="s.RuntimeProxy.NoProxy">
+                  · 绕过 {{ s.RuntimeProxy.NoProxy }}</template
+                >
+              </div>
+              <div v-else-if="files.RuntimeProxy">不注入运行时代理</div>
               <div v-for="m in s.Shares" :key="m.Target">
                 {{ m.Source }} → {{ m.Target }} ·
                 {{ m.Writable ? "读写" : "只读" }}

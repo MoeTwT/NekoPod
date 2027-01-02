@@ -27,6 +27,29 @@ volumes:
   content:
 ```
 
+## 项目与服务的运行时代理
+
+0.6.8 起，在项目编辑器展开「项目运行时代理」配置[地址与绕过列表](PROXY.md#容器运行时代理)。校验后逐项核对，再部署。下例中 web 继承项目设置，worker 使用独立地址和绕过列表，db 跳过注入。
+
+```yaml
+services:
+  web:
+    image: nginx:alpine
+  worker:
+    image: busybox:1.37.0
+    command: ["sleep", "600"]
+    x-nekopod-proxy:
+      url: "http://proxy.example.org:7890"
+      no_proxy: "localhost,web,db"
+  db:
+    image: redis:alpine
+    x-nekopod-proxy: false
+```
+
+服务级映射整体替换项目默认值，必须提供 url，省略 no_proxy 表示空列表。使用布尔值 false 可保留该服务自行设置的环境变量。不要重复定义手动代理变量。
+
+项目默认设置随内部草稿和部署版本保存，回退时随版本恢复。下载文件和「另存到项目目录」只输出文件原文。需要在其他 NekoPod 项目复用时，请在 YAML 明确写出服务级配置。其他 Compose 工具可能忽略这个扩展。
+
 ## 项目目录与配置另存
 
 0.6.7 起，先按[共享目录授权](SHARES.md)准备项目专用目录和挂载的其他共享目录。项目名右侧的「项目目录（.）」可选择已授权的目录。保留未指定时仍可使用命名卷和已授权的绝对路径。
@@ -51,14 +74,14 @@ services:
 
 ## 数据边界
 
-- 项目元数据写入引擎私有目录 data/projects，目录权限 0700，文件 0600。草稿、当前和上一版文件包含明文变量，有管理权限的用户可以读取。列表不返回文件内容。代理配置由本机管理服务独立保存，单次选择不写入项目。避免在配置中写入敏感凭据。
+- 项目元数据写入引擎私有目录 data/projects，目录权限 0700，文件 0600。草稿、当前和上一版文件包含明文变量，有管理权限的用户可以读取。列表不返回文件内容。镜像拉取代理配置由本机管理服务独立保存，单次选择不写入项目。避免在配置中写入敏感凭据。
 - 项目使用独立网桥、随机所有权标记、命名卷和服务别名。重建会移除容器可写层。持久数据请使用命名卷或授权的 NAS 目录。服务按依赖顺序启动，反序停止。启动成功不保证应用就绪。创建或启动报错时尝试恢复原部署，应用稍后退出不会触发回退。手动回退需要旧镜像仍在本地，会覆盖当前草稿。两种恢复都不会还原卷内数据。
 - 「停止」保留容器。「清理」移除容器、网络和部署记录，保留草稿与命名卷。「删除项目」还会移除项目文件，同名新项目不自动认领遗留卷。「彻底删除」同时移除项目所属的命名卷，不强制删除占用中的卷。三项移除操作均需输入项目名确认。
 - 仅运行可信镜像。每个服务使用禁止提权设置。镜像声明的匿名卷不会自动创建。手工更改 CLI 资源、断电或存储故障可能造成实际状态与部署记录不一致。操作前应另行备份。
 
 ## 当前支持范围
 
-支持 1–16 个服务、镜像、command、entrypoint、environment、.env 插值、仅 service_started 的 depends_on、restart、read_only、mem_limit、cpu_shares、cpuset，以及每服务最多 16 个固定 TCP 或 UDP 映射（宿主端口 1024–65535）。命名卷目标限 /data、/mnt、/opt、/config、/app、/srv、/music、/media、/var/lib 及其安全子路径。项目名以界面输入为准。
+支持 1–16 个服务、镜像、command、entrypoint、environment、x-nekopod-proxy、.env 插值、仅 service_started 的 depends_on、restart、read_only、mem_limit、cpu_shares、cpuset，以及每服务最多 16 个固定 TCP 或 UDP 映射（宿主端口 1024–65535）。命名卷目标限 /data、/mnt、/opt、/config、/app、/srv、/music、/media、/var/lib 及其安全子路径。项目名以界面输入为准。
 
 支持[管理员授权的现有 NAS 目录](SHARES.md)，与命名卷共用目标路径限制。暂不支持 build、设备、特权、任意宿主路径、外部资源、自定义网络、env_file、include、extends、服务健康依赖、Git 或 URL 导入。仅在检测到对应 cgroup v1 控制器时允许 cpus 和 pids_limit，当前测试 NAS 无此能力。绑核只限制可使用的逻辑 CPU，权重只影响竞争时的分配。
 

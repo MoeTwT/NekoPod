@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { Cable, X } from "@lucide/vue";
 import Proxies from "./Proxies.vue";
+const { label = "镜像拉取代理设置" } = defineProps<{ label?: string }>();
 const emit = defineEmits<{ visible: [boolean] }>();
 const dialog = ref<HTMLDialogElement>();
 const active = ref(false),
@@ -19,18 +20,13 @@ function close() {
 }
 </script>
 <template>
-  <button
-    type="button"
-    title="镜像拉取代理设置"
-    aria-label="镜像拉取代理设置"
-    @click="open"
-  >
+  <button type="button" :title="label" :aria-label="label" @click="open">
     <Cable />
   </button>
   <Teleport to="#dialogs">
     <dialog
       ref="dialog"
-      aria-label="镜像拉取代理设置"
+      :aria-label="label"
       @cancel.prevent="close"
       @keydown.esc.stop.prevent="close"
     >

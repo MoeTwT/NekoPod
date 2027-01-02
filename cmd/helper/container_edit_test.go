@@ -168,3 +168,32 @@ func TestRebuildRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestEditRuntimeProxy(t *testing.T) {
+	raw := sampleInspect(t)
+	p := engine.RuntimeProxy{Endpoint: "https://proxy.example:8443", NoProxy: "db,localhost"}
+	req := engine.Request{Action: "create", Target: raw.Name, Image: raw.Image, Network: "nekopod", RuntimeProxy: p, Env: []string{"A=alpha"}}
+	args, err := req.Args()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.Config.CreateCommand = append([]string{"podman"}, args...)
+	source, err := raw.source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := source.view()
+	if view.Spec.RuntimeProxy != p || !slices.Equal(view.Spec.Env, []string{"A"}) {
+		t.Fatal("proxy variables leaked into editor")
+	}
+	view.Spec.RuntimeProxy = engine.RuntimeProxy{}
+	view.Spec.Env = append(view.Spec.Env, "ALL_PROXY=manual")
+	updated, err := source.resolve(projectRequest{Revision: view.Revision, Spec: &view.Spec, KeepCommand: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := changes(source.spec, updated)
+	if !slices.Equal(diff, []editChange{{"运行时代理", p.Endpoint, ""}, {"代理绕过列表", p.NoProxy, ""}, {"环境变量 ALL_PROXY", "", "新增"}}) {
+		t.Fatal(diff)
+	}
+}

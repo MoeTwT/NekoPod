@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/MoeTwT/NekoPod/internal/engine"
 )
 
 const testOwner = "0123456789abcdefabcdef12"
@@ -156,5 +158,44 @@ services:
 	f.YAML += "  other: {image: busybox, container_name: music-player}\n"
 	if _, e := Compile(t.Context(), "audio", testOwner, f); e == nil {
 		t.Fatal("duplicate name")
+	}
+}
+
+func TestRuntimeProxyOverrides(t *testing.T) {
+	f := Files{RuntimeProxy: engine.RuntimeProxy{Endpoint: "http://proxy.example:8080", NoProxy: "db,.example.org"}, YAML: `services:
+  app:
+    image: busybox
+  db:
+    image: busybox
+    x-nekopod-proxy: false
+  web:
+    image: busybox
+    x-nekopod-proxy:
+      url: socks5h://relay.example:1080
+      no_proxy: app,db
+`}
+	p, e := Compile(t.Context(), "demo", testOwner, f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if p.Services[0].Request.RuntimeProxy != f.RuntimeProxy || p.Services[1].Request.RuntimeProxy != (engine.RuntimeProxy{}) || p.Services[2].Request.RuntimeProxy.Endpoint != "socks5h://relay.example:1080" || p.Services[2].Request.RuntimeProxy.NoProxy != "app,db" {
+		t.Fatal("wrong effective proxy", p.Services)
+	}
+	f.Override = "services: {app: {x-nekopod-proxy: false}}"
+	p, e = Compile(t.Context(), "demo", testOwner, f)
+	if e != nil || p.Services[0].Request.RuntimeProxy.Endpoint != "" {
+		t.Fatal("override failed", e)
+	}
+	f.Override = ""
+	for _, v := range []string{"null", "true", "{}", "{url: false}", "{url: 'http://host:80', extra: true}", "{url: 'http://localhost:80'}", "{url: 'http://host:80', no_proxy: '*'}"} {
+		next := f
+		next.YAML = strings.Replace(f.YAML, "x-nekopod-proxy: false", "x-nekopod-proxy: "+v, 1)
+		if _, e := Compile(t.Context(), "demo", testOwner, next); e == nil {
+			t.Fatal("accepted", v)
+		}
+	}
+	f.Override = "services: {app: {environment: {http_proxy: 'http://another.example:80'}}}"
+	if _, e = Compile(t.Context(), "demo", testOwner, f); e == nil {
+		t.Fatal("accepted conflicting environment")
 	}
 }

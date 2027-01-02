@@ -24,6 +24,7 @@ const Socket = "/run/nekopod/control.sock"
 const MaxBody = 256 << 10
 
 type Request struct {
+	RuntimeProxy                                              RuntimeProxy `json:",omitzero"`
 	Shares                                                    []ShareMount `json:",omitempty"`
 	CPUMilli, PidsLimit                                       int
 	Managed                                                   *Managed `json:",omitempty"`
@@ -231,6 +232,10 @@ func (q Request) Args() ([]string, error) {
 			}
 			a = append(a, "--env", v)
 		}
+		a, err = q.runtimeArgs(a)
+		if err != nil {
+			return nil, err
+		}
 		return append(append(a, q.Image), q.Command...), nil
 	}
 	return nil, ErrInvalid
@@ -302,6 +307,7 @@ type Network struct {
 }
 
 type Snapshot struct {
+	RuntimeProxy     bool
 	RegistryAuth     bool
 	PrivateCatalog   bool
 	RegistryCA       bool
@@ -387,6 +393,7 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.PrivateCatalog = true
 	s.RegistryCA = true
 	s.RegistryPush = true
+	s.RuntimeProxy = true
 	s.ProjectDirectory = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true

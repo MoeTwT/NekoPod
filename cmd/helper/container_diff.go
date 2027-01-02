@@ -46,6 +46,8 @@ func changes(a, b engine.Request) []editChange {
 	}
 	add("镜像 ID", a.Image, b.Image)
 	add("网络", a.Network, b.Network)
+	add("运行时代理", a.RuntimeProxy.Endpoint, b.RuntimeProxy.Endpoint)
+	add("代理绕过列表", a.RuntimeProxy.NoProxy, b.RuntimeProxy.NoProxy)
 	add("TCP 端口", port(a), port(b))
 	add("挂载", mounts(a), mounts(b))
 	add("内存 MiB", a.Memory, b.Memory)

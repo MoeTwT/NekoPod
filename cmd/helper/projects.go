@@ -239,6 +239,7 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			return nil, e
 		}
 		type preview struct {
+			RuntimeProxy                     engine.RuntimeProxy `json:",omitzero"`
 			Name, Image, ContainerName, User string
 			Depends                          []string
 			Ports                            []engine.Binding
@@ -249,7 +250,7 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 		}
 		var out []preview
 		for _, s := range p.Services {
-			v := preview{ContainerName: s.Request.Target, User: s.Request.Managed.User, Shares: s.Request.Shares, Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
+			v := preview{RuntimeProxy: s.Request.RuntimeProxy, ContainerName: s.Request.Target, User: s.Request.Managed.User, Shares: s.Request.Shares, Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
 			for _, m := range s.Request.Managed.Mounts {
 				v.Mounts = append(v.Mounts, m.Path)
 			}

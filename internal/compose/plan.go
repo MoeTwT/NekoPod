@@ -28,6 +28,7 @@ var Name = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,31}$")
 var key = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}$")
 
 type Files struct {
+	RuntimeProxy            engine.RuntimeProxy `json:",omitzero"`
 	YAML, Override, EnvFile string
 	Directory               string `json:",omitempty"`
 }
@@ -43,6 +44,9 @@ type Plan struct {
 }
 
 func (f Files) CheckSize() error {
+	if e := f.RuntimeProxy.Validate(); e != nil {
+		return e
+	}
 	if f.Directory != "" && !engine.SharePath(f.Directory) {
 		return errors.New("请选择已授权的 NAS 项目目录")
 	}
@@ -95,7 +99,7 @@ func parse(filename, text string) (types.ConfigFile, error) {
 			}
 			allowed := ""
 			if kind == "services" {
-				allowed = "image container_name user command entrypoint environment ports volumes depends_on restart read_only mem_limit cpu_shares cpuset cpus pids_limit"
+				allowed = "image x-nekopod-proxy container_name user command entrypoint environment ports volumes depends_on restart read_only mem_limit cpu_shares cpuset cpus pids_limit"
 			}
 			if kind == "networks" && k != "default" {
 				return cf, errors.New("仅支持项目独立的 default 网络")
@@ -189,6 +193,13 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 		}
 		m := &engine.Managed{ProjectDir: f.Directory, User: s.User, Owner: owner, Project: name, Service: n, Restart: s.Restart, Entrypoint: s.Entrypoint, ReadOnly: s.ReadOnly}
 		q := engine.Request{Action: "create", Target: prefix + n, Network: plan.Network, Managed: m, Command: s.Command, Memory: int(s.MemLimit >> 20), CPUShares: int(s.CPUShares), CPUSet: s.CPUSet, CPUMilli: int(milli), PidsLimit: int(s.PidsLimit)}
+		q.RuntimeProxy = f.RuntimeProxy
+		if value, ok := s.Extensions["x-nekopod-proxy"]; ok {
+			q.RuntimeProxy, e = serviceProxy(value)
+			if e != nil {
+				return fmt.Errorf("%s: %w", n, e)
+			}
+		}
 		if s.ContainerName != "" {
 			if !key.MatchString(s.ContainerName) {
 				return fmt.Errorf("%s 的 container_name 需以字母或数字开头，限 40 位，可含点、短横线和下划线", n)
@@ -285,4 +296,36 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 		}
 	}
 	return plan, nil
+}
+
+// An explicit service override fully replaces the project default. Reject
+// malformed values instead of silently dropping the proxy.
+func serviceProxy(value any) (engine.RuntimeProxy, error) {
+	var p engine.RuntimeProxy
+	if off, ok := value.(bool); ok && !off {
+		return p, nil
+	}
+	m, ok := value.(map[string]any)
+	invalid := errors.New("x-nekopod-proxy 应为 false 或含 url 和可选 no_proxy 的映射")
+	if !ok {
+		return p, invalid
+	}
+	for k, v := range m {
+		s, ok := v.(string)
+		if !ok {
+			return p, invalid
+		}
+		switch k {
+		case "url":
+			p.Endpoint = s
+		case "no_proxy":
+			p.NoProxy = s
+		default:
+			return p, invalid
+		}
+	}
+	if p.Endpoint == "" {
+		return p, invalid
+	}
+	return p, p.Validate()
 }
