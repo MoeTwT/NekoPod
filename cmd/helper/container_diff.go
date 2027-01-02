@@ -46,6 +46,15 @@ func changes(a, b engine.Request) []editChange {
 	}
 	add("镜像 ID", a.Image, b.Image)
 	add("网络", a.Network, b.Network)
+	if a.RuntimeProxy.Transparent != b.RuntimeProxy.Transparent {
+		state := func(on bool) string {
+			if on {
+				return "启用"
+			}
+			return "关闭"
+		}
+		add("透明代理（IPv4 TCP）", state(a.RuntimeProxy.Transparent), state(b.RuntimeProxy.Transparent))
+	}
 	add("运行时代理", a.RuntimeProxy.Endpoint, b.RuntimeProxy.Endpoint)
 	add("代理绕过列表", a.RuntimeProxy.NoProxy, b.RuntimeProxy.NoProxy)
 	add("TCP 端口", port(a), port(b))

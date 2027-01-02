@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/MoeTwT/NekoPod/internal/compose"
 	"github.com/MoeTwT/NekoPod/internal/engine"
@@ -49,8 +52,16 @@ func (p sharePolicy) checkRequest(q engine.Request) error {
 	if e != nil {
 		return e
 	}
+	grants, e := p.read()
+	if e != nil {
+		return e
+	}
+	idx := slices.IndexFunc(grants, func(g grant) bool { return g.Path == dir })
+	if idx < 0 || required[0].Writable && !grants[idx].Writable {
+		return errPolicy
+	}
 	for _, child := range children {
-		if e = p.available(child, volumes); e != nil {
+		if e = p.checkPath(child, volumes, grants[idx]); e != nil {
 			return fmt.Errorf("请检查项目子目录 %s：%w", child, e)
 		}
 		for path := child; path != dir; path = filepath.Dir(path) {
@@ -62,7 +73,7 @@ func (p sharePolicy) checkRequest(q engine.Request) error {
 	return nil
 }
 
-// Export only the saved revision. Never import or overwrite files from a share.
+// Export only the saved revision. Never overwrite files on a share.
 // Create with O_EXCL and roll back this attempt if any file cannot be written.
 func (p sharePolicy) exportDraft(f compose.Files) (err error) {
 	if e := f.CheckSize(); e != nil {
@@ -116,4 +127,42 @@ func (p sharePolicy) exportDraft(f compose.Files) (err error) {
 		}
 	}
 	return nil
+}
+
+// Read only an explicitly chosen, single-link regular Compose file. Never
+// follow symlinks, load .env implicitly, or interpret a user-supplied path.
+var composeSources = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+
+func (p sharePolicy) readCompose(dir, name string) (string, error) {
+	if !slices.Contains(composeSources, name) || !engine.SharePath(dir) {
+		return "", engine.ErrInvalid
+	}
+	if e := p.check([]engine.ShareMount{{Source: dir}}); e != nil {
+		return "", e
+	}
+	volumes, e := p.volumes()
+	if e != nil || volumes[filepath.Join(dir, name)] {
+		return "", errors.New("无法确认配置文件的挂载点")
+	}
+	invalid := errors.New("请选择项目目录内的普通 Compose 文件，不支持链接、空文件及超过 128 KiB 的文件")
+	d, e := syscall.Open(filepath.Join(p.root, dir), syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if e != nil {
+		return "", invalid
+	}
+	defer syscall.Close(d)
+	fd, e := syscall.Openat(d, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC|syscall.O_NOCTTY, 0)
+	if e != nil {
+		return "", invalid
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Sys().(*syscall.Stat_t).Nlink != 1 || st.Size() <= 0 || st.Size() > 128<<10 {
+		return "", invalid
+	}
+	b, e := io.ReadAll(io.LimitReader(f, (128<<10)+1))
+	if e != nil || len(b) > 128<<10 || len(b) == 0 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return "", invalid
+	}
+	return string(b), nil
 }

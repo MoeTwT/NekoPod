@@ -12,8 +12,9 @@
 | iptables 1.8.3 | 私有 comment 和 mark 扩展，保留参数边界；未替换系统二进制 |
 | 资源 | 实测 67108864 字节内存与 512 CPU shares，缺少 CPU CFS 硬配额和 pids 控制器 |
 | Pod | 0.3.2 保留基础容器，关闭共享父 cgroup，已验证共享网络、端口及成员独立资源限制。见[内核说明](KERNEL.md) |
-| 官方套件 | 测试前后官方 Container Manager 运行，Docker API 可达，未操作其容器 |
+| 官方套件 | 测试前后官方 Container Manager 运行，Docker API 可达，仅另建和清理了隔离测试项目，未改变原业务容器 |
 | [容器运行时代理](PROXY.md#容器运行时代理) | 隔离网桥实测 HTTP、SOCKS5h 和 NO_PROXY，依赖应用对环境变量的支持 |
+| 0.6.9 透明代理 | 隔离网络实测 HTTP CONNECT、SOCKS5、绕过、上游失败阻断、重启和直连对照，仅 IPv4 TCP |
 | 镜像拉取连接 | 本次直连 Docker Hub 超时，经本机 HTTP 和 SOCKS5 代理成功拉取 BusyBox。HTTPS 代理及认证代理未实测 |
 
 [上游支持政策](https://github.com/podman-container-tools/community/blob/main/SUPPORT.md)列出 Podman 5.8 维护至 2027-06-07。Podman 6 移除了 cgroup v1 与 iptables 支持，不可在此机型上直接替换。

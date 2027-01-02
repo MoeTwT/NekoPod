@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 (cd dist && sha256sum -c SHA256SUMS)
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-tar xf dist/NekoPod-x86_64.spk -C "$dir"
+tar xf "dist/NekoPod-$(cat VERSION)-x86_64.spk" -C "$dir"
 cd "$dir"
 grep -Fx 'package="NekoPod"' INFO
 grep -Fx "checksum=\"$(md5sum package.tgz|cut -d' ' -f1)\"" INFO

@@ -8,13 +8,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/MoeTwT/NekoPod/internal/tcpproxy"
 )
 
 // RuntimeProxy is a credential-free snapshot. Registry authentication, proxy
 // accounts, host environment and routing rules never participate in a run.
 type RuntimeProxy struct {
-	Endpoint string
-	NoProxy  string
+	Transparent bool `json:",omitempty"`
+	Endpoint    string
+	NoProxy     string
 }
 
 const runtimeProxyLabel = "io.nekopod.runtime-proxy=v1"
@@ -79,6 +82,10 @@ func (p RuntimeProxy) Validate() error {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.Unmap().IsLoopback() || ip.Unmap().IsUnspecified() || ip.Unmap().IsMulticast() {
 		return errors.New("容器不能通过回环或监听地址访问 NAS 代理，请使用可达的网关或局域网地址，并在代理端允许容器网段")
 	}
+	if p.Transparent {
+		_, e := tcpproxy.Parse(p.Endpoint + "|" + p.NoProxy)
+		return e
+	}
 	if p.NoProxy != "" {
 		list := strings.Split(p.NoProxy, ",")
 		if len(p.NoProxy) > 1024 || len(list) > 64 {
@@ -113,6 +120,12 @@ func (q Request) runtimeArgs(args []string) ([]string, error) {
 				return nil, errors.New("运行时代理与手动设置的代理环境变量冲突，请只保留一种方式")
 			}
 		}
+	}
+	if p.Transparent {
+		if q.Pod != "" {
+			return nil, errors.New("Pod 成员共享网络，无法单独开启透明代理")
+		}
+		return append(args, "--annotation", tcpproxy.Annotation+"="+p.Endpoint+"|"+p.NoProxy), nil
 	}
 	args = append(args, "--label", runtimeProxyLabel)
 	for _, k := range runtimeKeys {

@@ -7,6 +7,8 @@ trap 'rm -rf "$work"' EXIT
 export TEST_ROOT="$work" GITHUB_REPOSITORY=MoeTwT/NekoPod GITHUB_REF=refs/heads/main
 GITHUB_SHA=$(git rev-parse HEAD)
 TAG="v$(cat VERSION)"
+spks=(dist/release/*.spk)
+[[ ${#spks[@]} == 1 && "${spks[0]}" == "dist/release/NekoPod-${TAG#v}-x86_64.spk" ]]
 export GITHUB_SHA TAG
 unset GH_TOKEN GITHUB_TOKEN
 cat >"$work/gh" <<'MOCK'
@@ -24,7 +26,7 @@ case "$1 $2" in
     if [[ -n ${CORRUPT:-} ]]; then rm "$5/NekoPod.cdx.json"; fi ;;
  "release edit")
     if [[ " $* " == *" --draft=false "* ]]; then touch "$TEST_ROOT/published"; fi ;;
- "release view") printf '{"tagName":"%s","isDraft":false,"isPrerelease":true,"assets":[1,2,3,4,5,6,7,8,9,10,11,12,13]}' "$TAG" ;;
+ "release view") printf '{"tagName":"%s","isDraft":false,"isPrerelease":true,"assets":[1,2,3,4,5,6,7,8,9,10,11,12]}' "$TAG" ;;
  *) exit 1 ;;
 esac
 MOCK

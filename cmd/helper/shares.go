@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -15,8 +18,9 @@ import (
 )
 
 type grant struct {
-	Path     string
-	Writable bool
+	Path            string
+	Writable        bool
+	ProjectOwnerUID uint32 `json:",omitempty"`
 }
 type sharePolicy struct {
 	file, root, mounts string
@@ -83,6 +87,29 @@ func (p sharePolicy) volumes() (map[string]bool, error) {
 // Podman persists source paths and may reopen them after a restart. A
 // non-administrator must not be able to replace any component by renaming it.
 func (p sharePolicy) available(path string, volumes map[string]bool) error {
+	return p.checkPath(path, volumes, grant{})
+}
+
+// Only the root-authorized project itself may have a pinned DSM administrator
+// owner. The parent share and all intermediate subdirectories stay root-only.
+func trustedProjectOwner(dir string, uid uint32, g grant, admin func(uint32) bool) bool {
+	return g.Path == dir && g.ProjectOwnerUID != 0 && uid == g.ProjectOwnerUID && admin(uid)
+}
+
+func dsmAdmin(uid uint32) bool {
+	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+	if err != nil {
+		return false
+	}
+	group, err := user.LookupGroup("administrators")
+	if err != nil || group.Gid != "101" {
+		return false
+	}
+	ids, err := u.GroupIds()
+	return err == nil && slices.Contains(ids, group.Gid)
+}
+
+func (p sharePolicy) checkPath(path string, volumes map[string]bool, project grant) error {
 	parts := strings.Split(path[1:], "/")
 	if !volumes["/"+parts[0]] {
 		return errors.New("存储卷未挂载")
@@ -94,14 +121,18 @@ func (p sharePolicy) available(path string, volumes map[string]bool) error {
 		if e != nil || !st.IsDir() {
 			return errors.New("目录不存在、不可访问或经过符号链接")
 		}
-		if i < len(parts)-1 && (st.Sys().(*syscall.Stat_t).Uid != p.uid || st.Mode().Perm()&0022 != 0) {
-			return errors.New("上级目录必须由 root 持有且不可由组或其他用户写入")
+		if i < len(parts)-1 {
+			uid := st.Sys().(*syscall.Stat_t).Uid
+			if st.Mode().Perm()&0022 != 0 || (uid != p.uid && !trustedProjectOwner(dir, uid, project, dsmAdmin)) {
+				return errors.New("上级目录须由 root 持有且组和其他用户不可写。项目目录可由本机管理员单独授权指定的 DSM 管理员所有者")
+			}
 		}
 	}
 	return nil
 }
 
 type choice struct {
+	ComposeFiles []string `json:",omitempty"`
 	grant
 	Problem string
 }
@@ -123,6 +154,13 @@ func (p sharePolicy) list() ([]choice, error) {
 		c := choice{grant: g}
 		if e := p.available(g.Path, volumes); e != nil {
 			c.Problem = e.Error()
+		} else {
+			for _, name := range composeSources {
+				st, err := os.Lstat(filepath.Join(p.root, g.Path, name))
+				if err == nil && st.Mode().IsRegular() && st.Sys().(*syscall.Stat_t).Nlink == 1 && st.Size() > 0 && st.Size() <= 128<<10 {
+					c.ComposeFiles = append(c.ComposeFiles, name)
+				}
+			}
 		}
 		list = append(list, c)
 	}

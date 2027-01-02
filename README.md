@@ -12,7 +12,7 @@
 
 - [DSM 管理入口](docs/INSTALL.md#管理入口)支持局域网 IP 直连或 HTTPS 域名。拒绝公网 IP 直连和 HTTP 域名。管理员可查看引擎状态、容器、镜像、网络及命名卷。
 - 支持[推送本地镜像](docs/USER_GUIDE.md#推送本地镜像)、查看清单摘要与取消任务。
-- [Compose 项目目录](docs/COMPOSE.md#项目目录与配置另存)支持相对挂载、配置另存、自定义容器名和数字 UID/GID。
+- [Compose 项目目录](docs/COMPOSE.md#项目目录与配置另存)支持从已授权目录读取已有主文件、预览相对挂载、配置另存、自定义容器名和数字 UID/GID。
 - [镜像仓库](docs/USER_GUIDE.md)可搜索 Docker Hub、Quay.io 公开镜像，选择标签或摘要，查看后台拉取状态并取消任务。
 - [私有仓库登录](docs/USER_GUIDE.md#私有仓库登录)支持凭据更新、退出和按完整地址拉取，原生 Compose 部署时复用登录。支持[浏览私有目录和查询标签](docs/USER_GUIDE.md#浏览私有仓库和查询标签)，可按标签或摘要拉取。
 - [仓库 CA 证书](docs/USER_GUIDE.md#仓库-ca-证书)支持分站点导入、指纹核对、连接测试和证书轮换，不修改系统信任库。
@@ -26,8 +26,9 @@
 - [原生 Pod](docs/KERNEL.md) 支持共享网络、发布端口、加入成员、启停和空组删除。
 - [只读 MCP](docs/MCP.md) 支持限时授权、查询汇总和即时撤销。
 - [Compose 项目](docs/COMPOSE.md) 支持多文件编辑、校验、部署、启停、日志和版本回退。容器也支持 CPU 绑核。
+- [透明代理](docs/PROXY.md#透明代理)可为独立容器和 Compose 服务转发 IPv4 TCP。
 
-Docker 迁移、透明代理、内置 AI、MCP 写操作、备份、自动更新和其他机型仍在开发计划中。功能边界见[需求清单](docs/REQUIREMENTS.md)。
+Docker 数据迁移、内置 AI、MCP 写操作、备份、自动更新和其他机型仍在开发计划中。功能边界见[需求清单](docs/REQUIREMENTS.md)。
 
 ## 开发
 

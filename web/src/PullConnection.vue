@@ -28,6 +28,8 @@ async function refresh() {
     if (n === serial) error.value = (e as Error).message;
   }
 }
+const method = ref<HTMLSelectElement>();
+defineExpose({ focusMethod: () => method.value?.focus() });
 onMounted(refresh);
 function change(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
@@ -40,7 +42,11 @@ function change(e: Event) {
     <div v-if="store.data?.ProxyProfiles" class="method">
       <label
         >{{ label || "拉取方式" }}
-        <select :value="custom ? 'custom' : value" @change="change">
+        <select
+          ref="method"
+          :value="custom ? 'custom' : value"
+          @change="change"
+        >
           <option value="">自动匹配规则</option>
           <option v-for="p in profiles" :key="p.Name" :value="'@' + p.Name">
             {{ p.Name }}{{ p.Default ? "（默认）" : "" }}

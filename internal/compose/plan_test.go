@@ -199,3 +199,22 @@ func TestRuntimeProxyOverrides(t *testing.T) {
 		t.Fatal("accepted conflicting environment")
 	}
 }
+
+func TestTransparentOverride(t *testing.T) {
+	f := Files{YAML: `services:
+  app:
+    image: busybox
+    x-nekopod-proxy: {mode: transparent, url: "socks5://192.0.2.1:1080"}
+  db:
+    image: busybox
+    x-nekopod-proxy: false
+`}
+	p, e := Compile(t.Context(), "demo", testOwner, f)
+	if e != nil || !p.Services[0].Request.RuntimeProxy.Transparent || p.Services[1].Request.RuntimeProxy.Transparent {
+		t.Fatal(e)
+	}
+	f.YAML = strings.Replace(f.YAML, "transparent", "unknown", 1)
+	if _, e := Compile(t.Context(), "demo", testOwner, f); e == nil {
+		t.Fatal("accepted unknown mode")
+	}
+}

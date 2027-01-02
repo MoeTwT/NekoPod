@@ -48,5 +48,4 @@ checksum="$(md5sum "$out/package.tgz" | cut -d' ' -f1)"
 INFO
 spk="NekoPod-$version-x86_64.spk"
 "${pack[@]}" -cf "dist/$spk" -C "$out" INFO PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG conf scripts package.tgz
-cp "dist/$spk" dist/NekoPod-x86_64.spk
-(cd dist && sha256sum "$spk" NekoPod-x86_64.spk NekoPod-engine.tar.gz > SHA256SUMS && cat SHA256SUMS)
+(cd dist && sha256sum "$spk" NekoPod-engine.tar.gz > SHA256SUMS && cat SHA256SUMS)

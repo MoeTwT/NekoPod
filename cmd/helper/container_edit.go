@@ -40,15 +40,22 @@ type containerInspect struct {
 }
 
 func inspectSource(ctx context.Context, id string) (containerSource, error) {
+	c, e := inspectContainer(ctx, id)
+	if e != nil {
+		return containerSource{}, e
+	}
+	return c.source()
+}
+func inspectContainer(ctx context.Context, id string) (containerInspect, error) {
 	if !ownerID.MatchString(id) {
-		return containerSource{}, engine.ErrInvalid
+		return containerInspect{}, engine.ErrInvalid
 	}
 	raw, e := engine.Run(ctx, nil, "container", "inspect", id)
 	var rows []containerInspect
 	if e != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 || rows[0].ID != id {
-		return containerSource{}, errors.New("无法读取容器，请刷新列表")
+		return containerInspect{}, errors.New("无法读取容器，请刷新列表")
 	}
-	return rows[0].source()
+	return rows[0], nil
 }
 
 func (c containerInspect) source() (containerSource, error) {
@@ -240,4 +247,29 @@ func editContainer(ctx context.Context, q projectRequest) (any, error) {
 	result, e := c.rebuild(ctx, s, q.KeepOld, runPodman)
 	engine.Audit(q.Action, c.ID, e == nil)
 	return result, e
+}
+
+type detailsView struct {
+	StartedAt, Restart string
+	Mounts             []engine.ShareMount
+}
+
+func (c containerInspect) details() detailsView {
+	result := detailsView{StartedAt: c.State.StartedAt, Restart: c.HostConfig.RestartPolicy.Name}
+	for _, m := range c.Mounts {
+		src := ""
+		switch m.Type {
+		case "bind":
+			if !engine.SharePath(m.Source) {
+				continue
+			}
+			src = m.Source
+		case "volume":
+			src = m.Name
+		default:
+			continue
+		}
+		result.Mounts = append(result.Mounts, engine.ShareMount{Source: src, Target: m.Destination, Writable: m.RW})
+	}
+	return result
 }

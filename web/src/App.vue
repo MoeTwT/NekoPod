@@ -47,6 +47,7 @@ import {
   type ProxySettings,
 } from "./store";
 import ShareFolders from "./ShareFolders.vue";
+import ContainerDetails from "./ContainerDetails.vue";
 import RuntimeProxy from "./RuntimeProxy.vue";
 import PullConnection from "./PullConnection.vue";
 import ProxyButton from "./ProxyButton.vue";
@@ -82,6 +83,7 @@ const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
   caption = ref(""),
   toast = ref("");
 const plaintext = window.location.protocol === "http:";
+const detailsRow = ref<Row>();
 const pushSource = ref<Row>();
 const catalogProxy = ref("");
 const catalog = ref(false),
@@ -161,7 +163,16 @@ const rows = computed(() =>
         ? containers.value
         : store.data?.[page.value]) || []
   ).filter((r) =>
-    [name(r), r.Id, r.Image, r.Status, r.PodName]
+    [
+      name(r),
+      r.Id,
+      r.Image,
+      r.ImageID,
+      r.Service,
+      r.Status,
+      r.PodName,
+      r.Networks?.join(" "),
+    ]
       .join(" ")
       .toLowerCase()
       .includes(query.value.trim().toLowerCase()),
@@ -462,7 +473,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.8 · 预览版</small>
+        ><small>v0.6.9 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -712,9 +723,17 @@ async function submit() {
             <tbody>
               <tr v-for="r in rows" :key="r.Id || r.Name">
                 <td>
-                  <b :title="name(r)">{{ name(r) }}</b><small v-if="r.Id">{{
-                    r.Id.slice(0, 12)
-                  }}</small
+                  <button
+                    v-if="isContainer && store.data?.ContainerDetails"
+                    type="button"
+                    class="text-link"
+                    title="容器详情"
+                    @click="detailsRow = r"
+                  >
+                    {{ name(r) }}</button><b v-else :title="name(r)">{{
+                    name(r)
+                  }}</b
+                  ><small v-if="r.Id">{{ r.Id.slice(0, 12) }}</small
                   ><small v-if="isContainer && r.PodName"
                     >Pod · {{ r.PodName }}</small
                   >
@@ -747,7 +766,22 @@ async function submit() {
                       >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
                       {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
                     ></template
-                  ><template v-else>{{
+                  ><button
+                    v-else-if="
+                      page === 'Images' &&
+                      r.Containers &&
+                      store.data?.ContainerDetails
+                    "
+                    class="text-link"
+                    title="查看使用此镜像的容器"
+                    @click="
+                      page = 'Containers';
+                      query = r.Id;
+                    "
+                  >
+                    {{ r.Containers }} 个容器
+                  </button>
+                  <template v-else>{{
                     page === "Images"
                       ? r.Containers
                       : page === "Networks"
@@ -925,6 +959,15 @@ async function submit() {
         </div>
       </template>
     </main>
+    <ContainerDetails
+      v-if="detailsRow"
+      :row="detailsRow"
+      @close="detailsRow = undefined"
+      @logs="
+        detailsRow = undefined;
+        open('logs', $event);
+      "
+    />
     <div v-if="toast" class="toast" role="status">{{ toast }}</div>
     <div class="shade" v-if="modal" @click.self="close">
       <form
@@ -1095,6 +1138,7 @@ async function submit() {
               <RuntimeProxy
                 v-if="store.data?.RuntimeProxy"
                 v-model="f.RuntimeProxy"
+                :pod="!!f.Pod"
                 :network="f.Pod ? '' : f.Network"
                 :disabled="pending"
               />
@@ -1227,3 +1271,23 @@ async function submit() {
     </div>
   </div>
 </template>
+<style scoped>
+button.text-link {
+  color: var(--blue);
+  padding: 0;
+  background: none;
+  border: none;
+  font-weight: 600;
+  text-align: left;
+  min-height: 0;
+  line-height: 1.5;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.text-link:hover {
+  text-decoration: underline;
+}
+</style>

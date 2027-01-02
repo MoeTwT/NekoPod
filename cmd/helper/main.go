@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/MoeTwT/NekoPod/internal/engine"
+	"github.com/MoeTwT/NekoPod/internal/tcpproxy"
 	"io"
 	"log"
 	"net"
@@ -109,6 +110,24 @@ func main() {
 	}
 	if os.Geteuid() != 0 {
 		log.Fatal("requires root")
+	}
+	if len(os.Args) > 1 {
+		var err error
+		switch {
+		case len(os.Args) == 2 && os.Args[1] == "tcp-hook":
+			err = tcpproxy.Hook(os.Stdin)
+		case len(os.Args) == 3 && os.Args[1] == "tcp-serve":
+			err = tcpproxy.Serve(os.Args[2])
+		default:
+			log.Fatal("invalid helper command")
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if err := tcpproxy.Install(); err != nil {
+		log.Fatal(err)
 	}
 	g, e := user.LookupGroup("NekoPod")
 	if e != nil {
