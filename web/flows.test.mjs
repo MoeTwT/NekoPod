@@ -147,6 +147,16 @@ const mock = {
         mock["project-get"] = { ...mock[a], Draft: b.Files };
       }
       if (a === "project-deploy") mock["project-list"].Last = mock[a];
+      if (a === "project-delete")
+        mock["project-list"] = {
+          Projects: [],
+          Last: { ...mock[a], Done: true },
+        };
+      if (a === "network-connect" || a === "network-disconnect") {
+        for (const m of mock["network-members"])
+          if (b.Targets.includes(m.Id)) m.Connected = a === "network-connect";
+        return r.fulfill({ json: { Changed: b.Targets.length } });
+      }
       if (a === "image-pull") mock["image-transfer-status"] = mock[a];
       if (a === "image-transfer-cancel") {
         mock[a] = {
@@ -319,8 +329,135 @@ const mock = {
     await click("检查配置");
     assert.equal(await p.locator("#project-name").inputValue(), "demo");
     assert.equal(checks.filter((b) => b.Action === "project-deploy").length, 1);
-    mock["project-list"] = { Projects: [], Last: null };
     console.log("Compose progress, write confirmation and failure recovery OK");
+    status.TaskHistory = true;
+    status.ProjectStats = true;
+    mock["project-stats"] = [
+      { Id: id, CPU: "2.50%", Memory: "38MB", Network: "7MB / 15MB" },
+    ];
+    Containers[0].Owner = "app";
+    mock["project-list"] = {
+      Projects: [{ ...mock["project-save"], Deployed: true }],
+      Last: null,
+    };
+    mock.stats = JSON.stringify([{ cpu_percent: "7.25%", mem_percent: "3%" }]);
+    mock.logs = "2027-01-01T10:00:00Z demo-ready\ndemo-end";
+    const tab = (name) => p.getByRole("tab", { name, exact: true });
+    await open();
+    await click("项目");
+    await p.getByText("demo", { exact: true }).click();
+    await tab("YAML 配置").waitFor();
+    await p.getByText("2.50%", { exact: true }).waitFor();
+    assert.equal(
+      checks.findLast((b) => b.Action === "project-stats").Target,
+      "app",
+    );
+    assert.equal(await p.locator("main").getByTitle("日志").count(), 0);
+    await click("test-player");
+    await tab("常规").waitFor();
+    await tab("统计数据").click();
+    await p.getByText("7.25%", { exact: true }).waitFor();
+    const charts = p.locator('[role="img"] svg');
+    await charts.nth(1).waitFor();
+    for (const chart of await charts.all()) {
+      const box = await chart.boundingBox();
+      assert.ok(
+        box && box.height >= 150 && box.width >= 250,
+        "chart should fill its panel",
+      );
+    }
+    await tab("日志").click();
+    await p.getByText("demo-ready").waitFor();
+    await p.getByLabel("搜索日志").fill("ready");
+    assert.equal(await p.getByText("demo-end").count(), 0);
+    for (const a of ["stats", "logs"])
+      assert.equal(checks.findLast((b) => b.Action === a).Target, id);
+    await p.getByTitle("关闭详情").click();
+    await click("操作");
+    await click("删除项目");
+    mock["project-delete"] = {
+      ID: "delete-1",
+      Name: "demo",
+      Action: "project-delete",
+      Done: false,
+      Progress: task("清除容器", "清除示例服务"),
+    };
+    await p.getByLabel(/输入项目名/).fill("demo");
+    await click("确认删除项目");
+    await p.getByText("暂无 Compose 项目").waitFor();
+    assert.equal(await p.locator(".task-progress").count(), 0);
+    mock["task-history"] = [
+      {
+        ...mock["project-delete"],
+        Target: "demo",
+        State: "success",
+        Time: 1800000000,
+      },
+    ];
+    await click("日志");
+    await click("删除项目");
+    await p.getByText("清除示例服务").waitFor();
+    await click("项目");
+    await p.getByText("暂无 Compose 项目").waitFor();
+    assert.equal(await p.locator(".task-progress").count(), 0);
+    delete Containers[0].Owner;
+    console.log(
+      "project navigation, container stats/logs and deletion history OK",
+    );
+
+    status.NetworkManagement = true;
+    const bridge = {
+      Name: "demo-net",
+      Driver: "bridge",
+      Id: "e".repeat(64),
+      Editable: true,
+    };
+    const targets = Containers.map((c) => c.Id);
+    const blocked = { Id: "f".repeat(64), Names: ["protected"] };
+    Containers.push(blocked);
+    mock["network-members"] = [
+      ...targets.map((Id) => ({ Id, Connected: false })),
+      { Id: blocked.Id, Connected: false, Reason: "Pod 共享网络" },
+    ];
+    mock["network-create"] = true;
+    await open();
+    await click("网络");
+    await click("创建网络");
+    const net = p.getByRole("dialog", { name: "创建网络" });
+    await net.getByLabel("名称", { exact: true }).fill(bridge.Name);
+    await net.getByLabel("启用 IPv6").check();
+    await net.getByLabel("IPv6 子网").fill("fd00:1234::/64");
+    status.Networks = [bridge];
+    await net.getByRole("button", { name: "创建网络" }).click();
+    await click("管理容器");
+    const request = checks.findLast((b) => b.Action === "network-create");
+    assert.equal(request.IPv6, true);
+    assert.equal(request.IPv6Subnet, "fd00:1234::/64");
+    assert.equal(request.Network, "");
+    const members = p.getByRole("dialog", { name: "管理网络容器" });
+    assert.ok(await members.getByLabel("protected").isDisabled());
+    for (const disconnect of [false, true]) {
+      if (disconnect) await click("断开连接");
+      for (const name of ["test-player", "other"])
+        await members.getByLabel(name, { exact: true }).check();
+      await click(disconnect ? "断开网络" : "加入网络");
+      await members
+        .getByText(disconnect ? "已断开 2 个容器" : "已加入 2 个容器")
+        .waitFor();
+      const Action = disconnect ? "network-disconnect" : "network-connect";
+      assert.deepEqual(
+        checks.findLast((b) => b.Action === Action),
+        {
+          Action,
+          Target: bridge.Name,
+          Revision: bridge.Id,
+          Targets: targets,
+        },
+      );
+    }
+    Containers.pop();
+    status.Networks = [];
+    console.log("dual-stack bridge, protected member and batch networking OK");
     await open();
     await click("镜像");
     await click("1 个容器");

@@ -19,3 +19,5 @@ Version 0.6.7 adds [image push](docs/USER_GUIDE.md#推送本地镜像), [Compose
 Version 0.6.10 lets DSM administrators browse visible local shares and authorize a Compose subfolder over HTTPS. You can read an existing Compose file from an authorized NAS directory, preview resolved mounts, show container details and find containers by image. Optional transparent proxying covers IPv4 TCP on individual containers and Compose services. Update both the SPK and local helper.
 
 Version 0.6.8 adds [runtime proxy settings](docs/PROXY.md#容器运行时代理) for containers, Pod members and Compose services. Update both the SPK and the local helper. Apps must support proxy environment variables. Credentials are excluded and existing containers require a rebuild to apply changes.
+
+Version 0.6.12 adds project tabs, a dedicated operation log, and container details with resource charts and searchable logs. Create an IPv4 or dual-stack bridge and attach multiple containers from Networks. Additional connections do not survive Compose redeployment. Update both the SPK and helper. Dual-stack connectivity was tested on local Linux and still needs DSM verification.

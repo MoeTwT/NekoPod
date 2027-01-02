@@ -211,7 +211,7 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-svg {
+:where(svg.lucide) {
   width: 17px;
   height: 17px;
   flex-shrink: 0;
@@ -1267,4 +1267,28 @@ pre {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
+}
+main.detail {
+  background: var(--surface);
+}
+.ip-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 8px 0 0;
+  margin: 14px 0 0;
+}
+.ip-fields legend {
+  font-weight: 600;
+  padding: 0 10px 0 0;
+}
+.ip-fields label {
+  min-width: 0;
+  margin: 0;
+}
+.ip-fields input:not([type="checkbox"]) {
+  width: 100%;
 }

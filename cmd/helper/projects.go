@@ -20,6 +20,7 @@ import (
 )
 
 type projectRequest struct {
+	Targets                     []string
 	Writable                    bool
 	Filter                      string
 	Cursor, Tag, CertificatePEM string
@@ -128,6 +129,7 @@ func (l *lane) finish(j job, err error) {
 	engine.Audit(j.Action, j.Name, err == nil)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	history.finish(j.ID, err != nil, false)
 	l.jobs[0] = j
 }
 func route(ctx context.Context, q projectRequest) (any, error) {
@@ -137,10 +139,14 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	if !strings.HasPrefix(q.Action, "project-") {
 		switch q.Action {
+		case "task-history":
+			return history.list(), nil
 		case "registry-ca-list", "registry-ca-preview", "registry-ca-test":
 			return registryCA(ctx, q)
 		case "registry-accounts":
 			return accounts.List()
+		case "network-members":
+			return networkAPI(ctx, q)
 		case "image-ports":
 			return engine.ImagePorts(ctx, q.Target)
 		case "image-push":
@@ -193,6 +199,11 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			}
 			defer l.write.Unlock()
 		}
+		if q.Action == "network-connect" || q.Action == "network-disconnect" || q.Action == "network-rm" {
+			result, err := networkAPI(ctx, q)
+			engine.Audit(q.Action, q.Target, err == nil)
+			return result, err
+		}
 		if q.Action == "registry-ca-save" || q.Action == "registry-ca-remove" {
 			return registryCA(ctx, q)
 		}
@@ -219,6 +230,8 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	switch q.Action {
 	case "project-import":
 		return shares.readCompose(q.Files.Directory, q.Target)
+	case "project-stats":
+		return engine.ProjectStats(ctx, q.Target)
 	case "project-job":
 		return l.find(q.Job)
 	case "project-list":
@@ -365,6 +378,7 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	j := job{Progress: newTaskProgress("检查项目状态"), ID: token(), Name: r.Name, Action: q.Action}
 	l.mu.Lock()
+	history.add(j.ID, j.Action, j.Name, "running", j.Progress)
 	l.jobs = append([]job{j}, l.jobs[:min(15, len(l.jobs))]...)
 	l.mu.Unlock()
 	async = true

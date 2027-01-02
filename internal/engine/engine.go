@@ -26,6 +26,8 @@ const Socket = "/run/nekopod/control.sock"
 const MaxBody = 256 << 10
 
 type Request struct {
+	Gateway, IPv6Subnet, IPv6Gateway                          string       `json:",omitempty"`
+	IPv6                                                      bool         `json:",omitempty"`
 	RuntimeProxy                                              RuntimeProxy `json:",omitzero"`
 	Shares                                                    []ShareMount `json:",omitempty"`
 	CPUMilli, PidsLimit                                       int
@@ -118,7 +120,7 @@ func (q Request) Args() ([]string, error) {
 			return nil, ErrInvalid
 		}
 		if q.Action == "logs" {
-			return []string{"logs", "--tail", "250", t}, nil
+			return []string{"logs", "--timestamps", "--tail", "250", t}, nil
 		}
 		if q.Action == "stats" {
 			return []string{"stats", "--no-stream", "--format", "json", t}, nil
@@ -146,11 +148,10 @@ func (q Request) Args() ([]string, error) {
 			return append(a, t), e
 		}
 		if q.Action == "network-create" {
-			p, e := netip.ParsePrefix(q.Network)
-			if e != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || p.Bits() != 24 || p != p.Masked() {
-				return nil, ErrInvalid
-			}
-			return []string{"network", "create", "--subnet", p.String(), t}, nil
+			return q.bridgeArgs()
+		}
+		if q.Action == "network-rm" && !bridgeName(t) {
+			return nil, ErrInvalid
 		}
 		if q.Action == "pod-create" {
 			// Podman 5.8 only propagates --share-parent=false when an infra container exists.
@@ -284,6 +285,11 @@ func run(ctx context.Context, extra []string, files []*os.File, args ...string) 
 	errout := &limitBuffer{Max: 8192}
 	cmd.Stdout = out
 	cmd.Stderr = errout
+	// Podman forwards container stderr separately. Use the same bounded
+	// writer to preserve ordering without returning raw output on failure.
+	if len(args) > 0 && args[0] == "logs" {
+		cmd.Stderr = out
+	}
 	var e error
 	report, _ := ctx.Value(progressKey{}).(func(TransferProgress))
 	if report != nil && len(args) > 0 && (args[0] == "pull" || args[0] == "push") {
@@ -325,36 +331,40 @@ type Image struct {
 }
 type Volume struct{ Name, Driver, Owner string }
 type Network struct {
-	Owner        string
-	Name, Driver string
-	Subnets      []struct{ Subnet, Gateway string }
+	Id, Owner             string
+	Editable, IPv6Enabled bool
+	Name, Driver          string
+	Subnets               []struct{ Subnet, Gateway string }
 }
 
 type Snapshot struct {
-	FolderBrowser    bool
-	ContainerDetails bool
-	TransparentProxy bool
-	RuntimeProxy     bool
-	RegistryAuth     bool
-	PrivateCatalog   bool
-	RegistryCA       bool
-	RegistryPush     bool
-	ProjectDirectory bool
-	RegistrySearch   bool
-	Rebuild          bool
-	ShareMounts      bool
-	ProxyProfiles    bool
-	Limits           Limits
-	ImagePorts       bool
-	Compose          bool
-	PodCreation      bool
-	PodMembers       bool
-	Containers       []Container
-	Images           []Image
-	Volumes          []Volume
-	Networks         []Network
-	Pods             []Pod
-	Info             struct {
+	ProjectStats      bool
+	NetworkManagement bool
+	FolderBrowser     bool
+	TaskHistory       bool
+	ContainerDetails  bool
+	TransparentProxy  bool
+	RuntimeProxy      bool
+	RegistryAuth      bool
+	PrivateCatalog    bool
+	RegistryCA        bool
+	RegistryPush      bool
+	ProjectDirectory  bool
+	RegistrySearch    bool
+	Rebuild           bool
+	ShareMounts       bool
+	ProxyProfiles     bool
+	Limits            Limits
+	ImagePorts        bool
+	Compose           bool
+	PodCreation       bool
+	PodMembers        bool
+	Containers        []Container
+	Images            []Image
+	Volumes           []Volume
+	Networks          []Network
+	Pods              []Pod
+	Info              struct {
 		Version struct{ Version string }
 		Host    struct {
 			Kernel, Arch, CgroupVersion, NetworkBackend string
@@ -415,6 +425,7 @@ func uniqueImages(rows []Image) []Image {
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	s.ImagePorts = true
+	s.NetworkManagement = true
 	s.Compose = true
 	s.Rebuild = true
 	s.RegistrySearch = true
@@ -424,6 +435,8 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.RegistryPush = true
 	s.RuntimeProxy = true
 	s.FolderBrowser = true
+	s.TaskHistory = true
+	s.ProjectStats = true
 	s.ContainerDetails = true
 	s.TransparentProxy = tcpproxy.Installed()
 	s.ProjectDirectory = true
@@ -445,6 +458,8 @@ func Status(ctx context.Context) (Snapshot, error) {
 			if e == nil {
 				if q.cmd == "ps -a --pod" {
 					s.Containers, e = parseContainers(raw)
+				} else if q.cmd == "network ls" {
+					s.Networks, e = parseNetworks(raw)
 				} else if q.cmd == "pod ps" {
 					s.Pods, e = parsePods(raw)
 				} else {
@@ -453,8 +468,6 @@ func Status(ctx context.Context) (Snapshot, error) {
 						switch q.cmd {
 						case "images":
 							s.Images = uniqueImages(s.Images)
-						case "network ls":
-							e = projectLabels(raw, func(i int, id, _ string) { s.Networks[i].Owner = id })
 						case "volume ls":
 							e = projectLabels(raw, func(i int, id, _ string) { s.Volumes[i].Owner = id })
 						}
@@ -477,54 +490,4 @@ func Audit(action, target string, ok bool) {
 		action = "-"
 	}
 	fmt.Fprintf(os.Stderr, "action=%s target=%s ok=%t\n", action, target, ok)
-}
-
-// CheckSubnet rejects conflicts with active DSM routes and inactive NekoPod networks.
-func CheckSubnet(ctx context.Context, requested string) error {
-	prefix, err := netip.ParsePrefix(requested)
-	if err != nil {
-		return err
-	}
-	routes, err := exec.CommandContext(ctx, "/usr/bin/ip", "-4", "route", "show").Output()
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(string(routes), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 0 || f[0] == "default" {
-			continue
-		}
-		i := 0
-		if subnet.MatchString(f[0]) {
-			i++
-		}
-		if i >= len(f) {
-			return ErrInvalid
-		}
-		addr := f[i]
-		if !strings.Contains(addr, "/") {
-			addr += "/32"
-		}
-		route, e := netip.ParsePrefix(addr)
-		if e != nil || route.Overlaps(prefix) {
-			return errors.New("subnet conflicts with host routes")
-		}
-	}
-	raw, e := Run(ctx, nil, "network", "ls", "--format", "json")
-	if e != nil {
-		return e
-	}
-	var nets []Network
-	if e = json.Unmarshal([]byte(raw), &nets); e != nil {
-		return e
-	}
-	for _, n := range nets {
-		for _, s := range n.Subnets {
-			p, e := netip.ParsePrefix(s.Subnet)
-			if e != nil || p.Overlaps(prefix) {
-				return errors.New("subnet conflicts with a Podman network")
-			}
-		}
-	}
-	return nil
 }
