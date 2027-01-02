@@ -42,7 +42,11 @@ func (p sharePolicy) checkRequest(q engine.Request) error {
 			required = append(required, mount)
 		}
 	}
-	if e := p.check(required); e != nil {
+	g, e := p.projectAccess(dir, required[0].Writable)
+	if e != nil {
+		return e
+	}
+	if e := p.check(required[1:]); e != nil {
 		return e
 	}
 	if len(children) == 0 {
@@ -52,16 +56,8 @@ func (p sharePolicy) checkRequest(q engine.Request) error {
 	if e != nil {
 		return e
 	}
-	grants, e := p.read()
-	if e != nil {
-		return e
-	}
-	idx := slices.IndexFunc(grants, func(g grant) bool { return g.Path == dir })
-	if idx < 0 || required[0].Writable && !grants[idx].Writable {
-		return errPolicy
-	}
 	for _, child := range children {
-		if e = p.checkPath(child, volumes, grants[idx]); e != nil {
+		if e = p.checkPath(child, volumes, g); e != nil {
 			return fmt.Errorf("请检查项目子目录 %s：%w", child, e)
 		}
 		for path := child; path != dir; path = filepath.Dir(path) {
@@ -82,7 +78,7 @@ func (p sharePolicy) exportDraft(f compose.Files) (err error) {
 	if f.Directory == "" || strings.TrimSpace(f.YAML) == "" {
 		return engine.ErrInvalid
 	}
-	if e := p.check([]engine.ShareMount{{Source: f.Directory, Writable: true}}); e != nil {
+	if _, e := p.projectAccess(f.Directory, true); e != nil {
 		return e
 	}
 	dir := filepath.Join(p.root, f.Directory)
@@ -137,7 +133,7 @@ func (p sharePolicy) readCompose(dir, name string) (string, error) {
 	if !slices.Contains(composeSources, name) || !engine.SharePath(dir) {
 		return "", engine.ErrInvalid
 	}
-	if e := p.check([]engine.ShareMount{{Source: dir}}); e != nil {
+	if _, e := p.projectAccess(dir, false); e != nil {
 		return "", e
 	}
 	volumes, e := p.volumes()

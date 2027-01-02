@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 if (!process.env.CHROMIUM)
   throw Error("Set CHROMIUM to the Chromium executable");
-const path = "/volume1/demo",
+const path = "/volume1/Apps/demo",
   yaml =
     'services:\n  demo:\n    image: example/demo\n    container_name: test-player\n    volumes: ["./data:/data"]\n';
 const id = "a".repeat(64),
@@ -37,6 +37,7 @@ const status = {
   Rebuild: true,
   TransparentProxy: true,
   RuntimeProxy: true,
+  FolderBrowser: true,
   ProjectDirectory: true,
   ShareMounts: true,
   ContainerDetails: true,
@@ -63,9 +64,9 @@ const mock = {
   status,
   activity: Containers,
   "project-list": { Projects: [], Last: null },
-  "share-list": [
-    { Path: path, Writable: true, ComposeFiles: ["compose.yaml"] },
-  ],
+  "share-list": [{ Path: "/volume1/Audio", Writable: false }],
+  "folder-choices": [],
+  "folder-grant": true,
   "project-import": yaml,
   "project-validate": [
     { Name: "demo", Image: "docker.io/example/demo:latest", Shares: [m] },
@@ -80,7 +81,8 @@ const mock = {
     Repositories: [{ Name: "example/demo", Stars: 1, Pulls: 2 }],
   },
   "image-pull-status": {},
-  "transfer-status": {},
+  "image-transfer-status": {},
+  list: [],
 };
 (async () => {
   const browser = await chromium.launch({
@@ -99,6 +101,35 @@ const mock = {
       const b = q.postDataJSON(),
         a = b.Action;
       checks.push(b);
+      if (a === "folder-list") {
+        const paths =
+          b.Target === ""
+            ? ["/volume1/Apps"]
+            : b.Target === "/volume1/Apps"
+              ? [path, "/volume1/Apps/other"]
+              : [];
+        return r.fulfill({
+          json: {
+            Paths: paths.filter((v) => v.includes(b.Filter)),
+            CanGrant: b.Target === path,
+            CanWrite: b.Target === path,
+          },
+        });
+      }
+      if (a === "folder-grant") {
+        assert.equal(u.search, "?view=folders");
+        assert.equal(b.Target, path);
+        assert.equal(b.Confirm, path);
+        assert.equal(b.Writable, true);
+        mock["folder-choices"] = [
+          {
+            Path: path,
+            ProjectOnly: true,
+            Writable: true,
+            ComposeFiles: ["compose.yaml"],
+          },
+        ];
+      }
       if (a === "registry-search" && !searches++)
         return r.fulfill({ status: 502, json: { error: "test unavailable" } });
       if (!(a in mock)) errors.push("Unexpected action: " + a);
@@ -112,21 +143,78 @@ const mock = {
   const click = (name) => p.getByRole("button", { name, exact: true }).click(),
     open = () => p.goto("https://nekopod.test/index.html");
   try {
+    for (const [colorScheme, width, height] of [
+      ["dark", 1280, 780],
+      ["light", 780, 570],
+      ["dark", 560, 520],
+    ]) {
+      await p.emulateMedia({ colorScheme });
+      await p.setViewportSize({ width, height });
+      await open();
+      await p.getByTitle("容器详情").first().waitFor();
+      for (const name of [
+        "概览",
+        "容器",
+        "Pod",
+        "网络",
+        "存储卷",
+        "AI 管理",
+        "镜像",
+        "镜像仓库",
+        "项目",
+      ]) {
+        await click(name);
+        await p.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => resolve())),
+        );
+        const overflow = await p
+          .locator("main,body,header,.tools,.shell")
+          .evaluateAll((els) =>
+            els
+              .filter(
+                (el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2,
+              )
+              .map((el) => el.className),
+          );
+        assert.deepEqual(overflow, [], name + " " + width);
+      }
+    }
+    await p.setViewportSize({ width: 1280, height: 800 });
+    console.log("navigation and layout OK");
+    status.FolderBrowser = false;
     status.ProjectDirectory = false;
     await open();
     await click("项目");
     await click("新建项目");
     assert.equal(await p.locator("#project-directory").isDisabled(), true);
     await p.locator("#project-name").fill("saved");
+    status.FolderBrowser = true;
     status.ProjectDirectory = true;
     await click("重新检测");
     await p
-      .locator("#project-directory option")
-      .nth(1)
-      .waitFor({ state: "attached" });
+      .getByRole("button", { name: "重新检测" })
+      .waitFor({ state: "hidden" });
     assert.equal(await p.locator("#project-name").inputValue(), "saved");
     await p.locator("#project-name").fill("");
-    await p.locator("#project-directory").selectOption(path);
+    const browse = () => p.locator("#project-directory").click();
+    await browse();
+    await p.getByTitle("/volume1/Apps", { exact: true }).click();
+    await p.getByLabel("搜索当前目录").fill("demo");
+    await p.getByTitle(path, { exact: true }).click();
+    await p.getByLabel("只读", { exact: true }).waitFor();
+    assert.ok(await p.getByLabel("只读", { exact: true }).isChecked());
+    await click("取消");
+    assert.equal(checks.filter((b) => b.Action === "folder-grant").length, 0);
+    await browse();
+    await p.getByTitle("/volume1/Apps", { exact: true }).click();
+    await p.getByTitle(path, { exact: true }).click();
+    await p.getByLabel("读写", { exact: true }).check();
+    await click("授权并选择");
+    await p.locator(".resolved").waitFor();
+    assert.ok(
+      (await p.locator(".resolved").innerText()).includes(path + "/data"),
+    );
     await click("读取到编辑器");
     await p
       .locator(".cm-content")
@@ -138,11 +226,9 @@ const mock = {
     await click("取消");
     assert.equal(checks.filter((b) => b.Action === "project-import").length, 1);
     await p.locator("details.runtime summary").click();
-    await p.locator("details.runtime select").first().selectOption("custom");
-    await p
-      .locator("details.runtime select")
-      .nth(1)
-      .selectOption("transparent");
+    await click("自定义地址");
+    await click("透明代理");
+    await p.getByRole("button", { name: "透明代理", pressed: true }).waitFor();
     await p
       .getByPlaceholder("http://192.0.2.1:7890")
       .fill("http://192.0.2.1:7890");

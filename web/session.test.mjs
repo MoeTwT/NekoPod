@@ -14,13 +14,13 @@ test("DSM session stays inside same-origin CGI requests", async (t) => {
     url,
     ...init,
   }));
-  for (const view of ["engine", "grants"]) {
+  for (const view of ["engine", "grants", "folders"]) {
     session.SynoToken = view + "-test-value";
     const req = await packageRequest(view, { Action: "status" });
     assert.equal(req.headers["X-SYNO-TOKEN"], session.SynoToken);
     assert.equal(
       req.url,
-      view === "engine" ? "./api.cgi" : "./api.cgi?view=grants",
+      view === "engine" ? "./api.cgi" : "./api.cgi?view=" + view,
     );
     assert.equal(req.body, '{"Action":"status"}');
     assert.equal(req.mode, "same-origin");
@@ -50,10 +50,10 @@ test("DSM session stays inside same-origin CGI requests", async (t) => {
     (await packageRequest("engine", {})).headers["X-SYNO-TOKEN"],
     undefined,
   );
-  assert.equal(mock.mock.callCount(), 7);
+  assert.equal(mock.mock.callCount(), 8);
 });
 
-test("HTTP desktop never requests MCP grants", async (t) => {
+test("HTTP desktop never requests MCP or folder grants", async (t) => {
   globalThis.window = { location: { protocol: "http:" } };
   t.after(() => {
     delete globalThis.window;
@@ -63,6 +63,10 @@ test("HTTP desktop never requests MCP grants", async (t) => {
   });
   assert.equal(
     (await packageRequest("grants", { Action: "list" })).status,
+    421,
+  );
+  assert.equal(
+    (await packageRequest("folders", { Action: "folder-grant" })).status,
     421,
   );
   assert.equal(mock.mock.callCount(), 0);

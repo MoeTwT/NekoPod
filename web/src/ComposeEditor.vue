@@ -65,16 +65,26 @@ onBeforeUnmount(() => view?.destroy());
   min-height: 166px;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 9px;
+}
+.editor:focus-within {
+  border-color: var(--blue);
+}
+.editor :deep(.cm-editor.cm-focused) {
+  outline: none;
 }
 .editor :deep(.cm-editor) {
   height: 100%;
-  font: 13px/1.65 monospace;
+  font:
+    13px/1.65 ui-monospace,
+    "SFMono-Regular",
+    Consolas,
+    monospace;
 }
 .editor :deep(.cm-scroller) {
   overflow: auto;
 }
 .editor :deep(.cm-content) {
-  padding: 10px 0;
+  padding: 12px 4px;
 }
 </style>

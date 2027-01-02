@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, nextTick } from "vue";
+import ChoiceMenu from "./ChoiceMenu.vue";
+import { computed, onMounted, ref, nextTick } from "vue";
 import {
   Plus,
   Cable,
@@ -48,6 +49,12 @@ const data = ref<View>(),
   password = ref(""),
   forget = ref(false),
   confirm = ref("");
+const backups = computed(() => [
+  { value: "", label: "不使用，失败时停止" },
+  ...(data.value?.Profiles ?? [])
+    .filter((x) => x.Name !== p.value.Name)
+    .map((x) => ({ value: x.Name, label: x.Name })),
+]);
 const keys = ["Projects", "Registries", "Bypass"] as const;
 const fields = {
   Projects: ["匹配项目", "例如 media, home"],
@@ -135,9 +142,7 @@ function submit() {
   </div>
   <section v-else class="proxies">
     <div class="tools">
-      <h2>
-        代理配置 <small>{{ data?.Profiles.length || 0 }}</small>
-      </h2>
+      <h2>代理配置</h2>
       <span class="grow" /><button
         :disabled="busy"
         title="重新读取配置"
@@ -153,14 +158,13 @@ function submit() {
     <div class="empty" v-if="data && !data.Profiles.length">
       <Network />
       <h2>尚未配置代理</h2>
-      <span>镜像默认直连。添加代理后，可按项目和仓库自动选择。</span>
+      <span>可为不同项目和镜像仓库指定代理。</span>
     </div>
     <div v-for="item in data?.Profiles" :key="item.Name" class="profile">
       <div class="row">
-        <strong>{{ item.Name }}</strong><span
-          v-if="item.Default"
-          class="status running"
-          >默认</span
+        <span class="network-icon"><Network /></span
+        ><strong>{{ item.Name }}</strong
+        ><span v-if="item.Default" class="status running">默认</span
         ><LockKeyhole v-if="item.Authenticated" aria-label="已设置认证" /><span
           class="grow"
         /><button
@@ -181,13 +185,10 @@ function submit() {
           <Trash2 />
         </button>
       </div>
-      <p>
-        {{ item.Endpoint }} · 超时 {{ item.Timeout }} 秒<span
-          v-if="item.Backup"
-        >
-          · 备用 {{ item.Backup }}</span
-        >
-      </p>
+      <div class="endpoint">
+        <code>{{ item.Endpoint }}</code><span>超时 {{ item.Timeout }} 秒</span
+        ><span v-if="item.Backup">备用 {{ item.Backup }}</span>
+      </div>
       <div class="rule" v-for="key in keys" :key="key">
         <template v-if="item[key]?.length"
           ><small>{{ fields[key][0] }}</small
@@ -200,11 +201,11 @@ function submit() {
     <details>
       <summary>连接规则</summary>
       <p>
-        容器运行时可单独复制无认证代理地址。镜像拉取以本次选择优先，其次按项目、仓库和默认代理匹配。仓库按完整主机名和端口匹配。自动模式下，未匹配或命中绕过规则时直连。
+        拉取优先使用本次选择。自动匹配依次检查项目、仓库和默认代理。未匹配或命中绕过规则时直连。
       </p>
       <p>
-        失败时最多使用一次指定的备用代理，不自动切回直连。测试仅检查当前代理能否连接
-        Docker Hub。配置用于仓库查询和镜像拉取，不会写入容器或更改 DSM 网络。
+        失败时最多切换一次备用代理，不回退直连。测试仅检查到 Docker Hub
+        的连接。运行时代理需在容器或项目中单独配置。
       </p>
     </details>
     <div
@@ -301,17 +302,14 @@ function submit() {
                 v-model="p.Default"
               />设为默认拉取代理</label
             >
-            <label
-              >备用代理<select v-model="p.Backup">
-                <option value="">不使用，失败时停止</option>
-                <option
-                  v-for="v in data?.Profiles.filter((x) => x.Name !== p.Name)"
-                  :key="v.Name"
-                >
-                  {{ v.Name }}
-                </option>
-              </select></label
-            >
+            <div class="backup">
+              备用代理<ChoiceMenu
+                v-model="p.Backup"
+                label="备用代理"
+                :items="backups"
+                placeholder="请选择备用代理"
+              />
+            </div>
             <details :open="keys.some((k) => p[k]?.length)">
               <summary>按项目或仓库匹配</summary>
               <label v-for="k in keys" :key="k"
@@ -336,6 +334,65 @@ function submit() {
   </section>
 </template>
 <style scoped>
+.proxies > .tools {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.proxies .empty {
+  padding: 35px 0 28px;
+  font-size: 13px;
+  text-align: center;
+}
+.network-icon {
+  display: inline-flex;
+  padding: 7px;
+  border-radius: 8px;
+  background: var(--tint);
+}
+.profile .row button {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 5px 8px;
+}
+.profile .row button[title] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.profile .row button[title]:hover {
+  color: var(--blue);
+  background: var(--tint);
+}
+.profile .row button[title="删除代理"]:hover {
+  color: var(--danger);
+  background: var(--warnbg);
+}
+.profile .row button[title] svg {
+  color: currentColor;
+}
+.endpoint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.endpoint code {
+  font-size: 13px;
+  color: var(--fg);
+}
+.backup {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.proxies > details {
+  font-size: 13px;
+}
+
 .row,
 .rule {
   display: flex;
@@ -346,12 +403,13 @@ function submit() {
 .profile {
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 15px 17px;
+  padding: 12px 14px;
+  background: var(--bg);
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
 .profile strong {
-  font-size: 16px;
+  font-size: 15px;
 }
 .profile p,
 details p {

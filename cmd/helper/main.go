@@ -31,7 +31,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 	lifecycleMu.RLock()
 	defer lifecycleMu.RUnlock()
 	w.Header().Set("Content-Type", "application/json")
-	if r.URL.Path != "/" || r.Method != "POST" {
+	if (r.URL.Path != "/" && r.URL.Path != "/folders") || r.Method != "POST" {
 		http.Error(w, "invalid", 400)
 		return
 	}
@@ -54,7 +54,19 @@ func api(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 95*time.Second)
 	defer cancel()
-	v, e := route(ctx, q)
+	var v any
+	var e error
+	if r.URL.Path == "/folders" {
+		if !native.write.TryLock() {
+			e = errors.New("当前引擎有任务正在执行")
+		} else {
+			defer native.write.Unlock()
+			v, e = shares.changeFolder(q)
+			engine.Audit("project-folder", "", e == nil)
+		}
+	} else {
+		v, e = route(ctx, q)
+	}
 	if e != nil {
 		code := 422
 		if errors.Is(e, engine.ErrInvalid) {

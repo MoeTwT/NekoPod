@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ArrowUpFromLine, X } from "@lucide/vue";
 import { call, type Row } from "./store";
 import PullConnection from "./PullConnection.vue";
+import ChoiceMenu from "./ChoiceMenu.vue";
 import RegistryAccounts from "./RegistryAccounts.vue";
 
 const props = defineProps<{ source: Row }>();
@@ -111,7 +112,7 @@ async function submit() {
     >
       <form @submit.prevent="submit" autocomplete="off">
         <header>
-          <h2>{{ review ? "确认推送" : "推送镜像" }}</h2>
+          <h2><ArrowUpFromLine />{{ review ? "确认推送" : "推送镜像" }}</h2>
           <span class="grow"></span
           ><button
             type="button"
@@ -131,8 +132,8 @@ async function submit() {
           <template v-if="review">
             <small>推送至</small>
             <div class="caption destination">{{ destination }}</div>
-            <p>
-              将上传镜像的所有层，可能覆盖远端同名标签。请确认目标仓库的可见范围，检查镜像中是否含有敏感数据。
+            <p class="notice">
+              上传全部镜像层可能覆盖同名标签。请核对仓库可见范围及镜像中的敏感数据。
             </p>
             <small>取消推送不会撤销已写入仓库的内容。</small>
           </template>
@@ -140,14 +141,15 @@ async function submit() {
             <p v-if="!loaded && busy">正在读取仓库…</p>
             <template v-if="loaded">
               <div class="target">
-                <label v-if="hosts.length"
-                  >目标仓库<select required v-model="host">
-                    <option value="" disabled>选择已登录的仓库</option>
-                    <option v-for="h in hosts" :key="h" :value="h">
-                      {{ h }}
-                    </option>
-                  </select></label
-                >
+                <div class="destination-menu" v-if="hosts.length">
+                  <span>目标仓库</span
+                  ><ChoiceMenu
+                    v-model="host"
+                    label="目标仓库"
+                    placeholder="选择已登录的仓库"
+                    :items="hosts.map((h) => ({ value: h, label: h }))"
+                  />
+                </div>
                 <span v-else>请先登录有写入权限的仓库。</span>
                 <RegistryAccounts
                   :proxy="proxy"
@@ -177,7 +179,7 @@ async function submit() {
                   /></label>
                 </div>
                 <PullConnection v-model="proxy" label="推送方式" />
-                <small class="hint">推送只尝试一次，不切换备用代理。</small>
+                <small class="hint">推送失败后不重试或切换备用代理。</small>
               </template>
             </template>
           </template>
@@ -218,12 +220,38 @@ dialog {
   background: var(--bg);
   color: var(--fg);
 }
+dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+dialog h2 svg {
+  color: var(--blue);
+  width: 18px;
+  height: 18px;
+}
+dialog header > button:last-child {
+  padding: 6px;
+  border-color: transparent;
+  background: transparent;
+}
+dialog header > button:last-child:hover {
+  background: var(--tint);
+}
+dialog {
+  box-shadow: var(--shadow);
+}
+dialog footer {
+  background: var(--nav);
+}
 dialog::backdrop {
-  background: #0c1d3659;
+  background: #07122280;
 }
 form {
   width: 100%;
   max-height: 91vh;
+  box-shadow: none;
 }
 .target,
 .path {
@@ -239,8 +267,7 @@ form {
 label {
   margin: 0;
 }
-input,
-select {
+input {
   width: 100%;
   min-width: 0;
 }
@@ -250,5 +277,26 @@ select {
 .hint {
   display: block;
   margin-top: 6px;
+}
+
+.destination-menu {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  min-width: 0;
+}
+.caption {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--nav);
+  margin: 5px 0 14px;
+}
+.notice {
+  margin-bottom: 8px;
+}
+@media (max-width: 500px) {
+  .path {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

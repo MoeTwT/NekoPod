@@ -20,6 +20,8 @@ import (
 )
 
 type projectRequest struct {
+	Writable                    bool
+	Filter                      string
 	Cursor, Tag, CertificatePEM string
 	Login                       *registry.Login
 	Registry                    string
@@ -68,6 +70,9 @@ func readRecord(path string) (record, error) {
 }
 func (r *record) save(path string) error {
 	r.Revision = token()
+	return saveJSON(path, r)
+}
+func saveJSON(path string, r any) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return e
 	}
@@ -165,6 +170,12 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 				return nil, e
 			}
 			return c.details(), nil
+		case "folder-grant", "folder-revoke":
+			return nil, engine.ErrInvalid
+		case "folder-list":
+			return shares.browse(q.Target, q.Page, q.Filter)
+		case "folder-choices":
+			return shares.projectChoices()
 		case "share-list":
 			return shares.list()
 		case "activity":
@@ -306,7 +317,7 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 		return e == nil, e
 	case "project-save":
 		if q.Files.Directory != "" {
-			if e = shares.check([]engine.ShareMount{{Source: q.Files.Directory}}); e != nil {
+			if _, e = shares.projectAccess(q.Files.Directory, false); e != nil {
 				return nil, e
 			}
 		}

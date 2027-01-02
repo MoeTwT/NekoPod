@@ -25,7 +25,7 @@ func TestDirectLAN(t *testing.T) {
 		}
 		env[k] = old
 	}
-	for _, query := range []string{"view=mcp", "view=grants"} {
+	for _, query := range []string{"view=mcp", "view=grants", "view=folders"} {
 		env["QUERY_STRING"] = query
 		if directLAN(get, addresses) {
 			t.Fatal(query)

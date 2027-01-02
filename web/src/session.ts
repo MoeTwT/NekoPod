@@ -5,12 +5,12 @@ type DSMWindow = Window & {
 // A DSM desktop session may require an additional CSRF token. Read the
 // current value only when sending a same-origin request to this package.
 export function packageRequest(
-  view: "engine" | "grants",
+  view: "engine" | "grants" | "folders",
   data: object,
   signal?: AbortSignal,
 ) {
-  // MCP grants always require HTTPS, even for a direct LAN session.
-  if (view === "grants" && window.location.protocol === "http:")
+  // MCP and project folder grant changes always require HTTPS, even for a direct LAN session.
+  if (view !== "engine" && window.location.protocol === "http:")
     return Promise.resolve(new Response(null, { status: 421 }));
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -29,7 +29,7 @@ export function packageRequest(
   } catch {
     // A cross-origin parent has no authority over package requests.
   }
-  return fetch(view === "grants" ? "./api.cgi?view=grants" : "./api.cgi", {
+  return fetch(view === "engine" ? "./api.cgi" : "./api.cgi?view=" + view, {
     method: "POST",
     credentials: "same-origin",
     mode: "same-origin",
