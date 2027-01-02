@@ -27,6 +27,28 @@ volumes:
   content:
 ```
 
+## 项目目录与配置另存
+
+0.6.7 起，先按[共享目录授权](SHARES.md)准备项目专用目录和挂载的其他共享目录。项目名右侧的「项目目录（.）」可选择已授权的目录。保留未指定时仍可使用命名卷和已授权的绝对路径。
+
+例如选择已授权读写的 `/volume1/Apps/Player`，事先创建其 `data` 子目录，另对 `/volume1/Albums` 授予只读权限。请根据实际目录权限选择服务用户。
+
+```yaml
+services:
+  player:
+    image: deluan/navidrome:latest
+    container_name: player
+    ports: ["4533:4533"]
+    restart: unless-stopped
+    volumes:
+      - "./data:/data"
+      - "/volume1/Albums:/music:ro"
+```
+
+- `./data` 解析到所选目录内的 data。支持 `.` 绑定整个目录，这会让容器看到配置文件，建议只挂载所需的子目录。禁止上级路径、隐藏目录、符号链接和子挂载点。仅支持已有目录，父级需由 root 持有且组与其他用户不可写。
+- 校验面板显示解析后的路径和权限。改变项目目录不会迁移数据。目录选择跟随草稿、部署和回退版本。自定义容器名在项目内必须唯一，不能接管其他容器。可用 `user: "1001:100"` 指定数字 UID 和 GID，请根据实际权限调整，不会自动改属主。
+- 「保存草稿」保留内部版本。选择授权读写且受保护的目录后可用「另存到项目目录」明确保存副本。确认后先保存草稿，再以 0600 权限新建 compose.yaml 和非空的 compose.override.yaml、.env。任一同名文件已存在时拒绝写入。副本可能包含明文变量，不自动同步、导入或删除。
+
 ## 数据边界
 
 - 项目元数据写入引擎私有目录 data/projects，目录权限 0700，文件 0600。草稿、当前和上一版文件包含明文变量，有管理权限的用户可以读取。列表不返回文件内容。代理配置由本机管理服务独立保存，单次选择不写入项目。避免在配置中写入敏感凭据。
@@ -36,7 +58,7 @@ volumes:
 
 ## 当前支持范围
 
-支持 1–16 个服务、镜像、command、entrypoint、environment、.env 插值、仅 service_started 的 depends_on、restart、read_only、mem_limit、cpu_shares、cpuset，以及每服务最多 16 个固定 TCP 或 UDP 映射（宿主端口 1024–65535）。命名卷目标限 /data、/mnt、/opt、/config、/app、/srv、/var/lib 及其安全子路径。项目名以界面输入为准。
+支持 1–16 个服务、镜像、command、entrypoint、environment、.env 插值、仅 service_started 的 depends_on、restart、read_only、mem_limit、cpu_shares、cpuset，以及每服务最多 16 个固定 TCP 或 UDP 映射（宿主端口 1024–65535）。命名卷目标限 /data、/mnt、/opt、/config、/app、/srv、/music、/media、/var/lib 及其安全子路径。项目名以界面输入为准。
 
 支持[管理员授权的现有 NAS 目录](SHARES.md)，与命名卷共用目标路径限制。暂不支持 build、设备、特权、任意宿主路径、外部资源、自定义网络、env_file、include、extends、服务健康依赖、Git 或 URL 导入。仅在检测到对应 cgroup v1 控制器时允许 cpus 和 pids_limit，当前测试 NAS 无此能力。绑核只限制可使用的逻辑 CPU，权重只影响竞争时的分配。
 

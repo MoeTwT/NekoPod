@@ -5,6 +5,8 @@ import { call, useEngine } from "./store";
 type Transfer = {
   ID: string;
   Image: string;
+  Push?: boolean;
+  Digest?: string;
   Error: string;
   Done: boolean;
   Canceled: boolean;
@@ -18,9 +20,14 @@ let timer: number,
   active = true;
 async function poll() {
   try {
-    const next: Transfer = await call({ Action: "image-pull-status" });
+    const next: Transfer = await call({
+      Action: store.data?.RegistryPush
+        ? "image-transfer-status"
+        : "image-pull-status",
+    });
     if (!active) return;
     const finished = next.Done && !job.value?.Done && job.value?.ID === next.ID;
+    if (job.value?.ID !== next.ID) stopping.value = false;
     job.value = next;
     error.value = "";
     if (finished && !next.Canceled && !next.Error) await store.refresh();
@@ -34,7 +41,12 @@ async function cancel() {
   if (!job.value) return;
   stopping.value = true;
   try {
-    await call({ Action: "image-pull-cancel", Job: job.value.ID });
+    await call({
+      Action: store.data?.RegistryPush
+        ? "image-transfer-cancel"
+        : "image-pull-cancel",
+      Job: job.value.ID,
+    });
   } catch (e) {
     error.value = (e as Error).message;
     stopping.value = false;
@@ -54,19 +66,32 @@ onUnmounted(() => {
     <div class="grow">
       <strong>{{
         job.Done
-          ? job.Error || (job.Canceled ? "已取消拉取" : "拉取完成")
+          ? job.Error ||
+            (job.Push
+              ? job.Canceled
+                ? "已取消推送，请核对远端标签"
+                : "推送完成"
+              : job.Canceled
+                ? "已取消拉取"
+                : "拉取完成")
           : stopping
             ? "正在取消…"
-            : "正在后台拉取…"
-      }}</strong><span>{{ job.Image }}</span>
+            : job.Push
+              ? "正在后台推送…"
+              : "正在后台拉取…"
+      }}</strong><span>{{ job.Image }}</span
+      ><code v-if="job.Digest" title="远端清单摘要">{{ job.Digest }}</code>
     </div>
     <button v-if="!job.Done" @click="cancel" :disabled="stopping">
-      取消拉取
+      {{ job.Push ? "取消推送" : "取消拉取" }}
     </button>
     <template v-else
-      ><button v-if="!job.Error && !job.Canceled" @click="emit('local')">
+      ><button
+        v-if="!job.Push && !job.Error && !job.Canceled"
+        @click="emit('local')"
+      >
         查看本地镜像</button
-      ><button title="隐藏拉取结果" @click="job = undefined"><X /></button
+      ><button title="隐藏传输结果" @click="job = undefined"><X /></button
     ></template>
   </div>
   <div v-if="error" class="error">
@@ -92,6 +117,11 @@ onUnmounted(() => {
 span {
   margin-left: 9px;
   color: var(--muted);
+}
+code {
+  display: block;
+  margin-top: 5px;
+  user-select: all;
 }
 .success {
   color: var(--good);

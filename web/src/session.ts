@@ -9,6 +9,9 @@ export function packageRequest(
   data: object,
   signal?: AbortSignal,
 ) {
+  // MCP grants always require HTTPS, even for a direct LAN session.
+  if (view === "grants" && window.location.protocol === "http:")
+    return Promise.resolve(new Response(null, { status: 421 }));
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-NekoPod": "1",

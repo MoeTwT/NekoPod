@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -56,8 +57,9 @@ func (p proxyRule) matches(env func(string) string) bool {
 		env("HTTP_X_FORWARDED_HOST") == p.Host && env("HTTP_X_FORWARDED_PROTO") == "https"
 }
 func secure(env func(string) string) bool {
+	domain := domainHost(env("HTTP_HOST"))
 	if env("HTTPS") == "on" || env("REQUEST_SCHEME") == "https" {
-		return true
+		return domain || localEndpoint(env, net.InterfaceAddrs, 443)
 	}
-	return readRule(ruleFile).matches(env)
+	return domain && readRule(ruleFile).matches(env)
 }

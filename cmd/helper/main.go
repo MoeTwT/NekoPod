@@ -76,7 +76,7 @@ func local(ctx context.Context, q engine.Request) (any, error) {
 		if e == nil && q.Action == "create" {
 			e = engine.DetectLimits().Check(q)
 			if e == nil {
-				e = shares.check(q.Shares)
+				e = shares.checkRequest(q)
 			}
 		}
 		if e == nil {

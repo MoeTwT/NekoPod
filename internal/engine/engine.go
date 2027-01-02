@@ -39,7 +39,7 @@ var (
 	name       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
 	id         = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	image      = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+(:[a-zA-Z0-9_.-]+|@sha256:[a-f0-9]{64})?$`)
-	mount      = regexp.MustCompile(`^/(data|mnt|opt|config|app|srv|var/lib)(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$`)
+	mount      = regexp.MustCompile(`^/(data|mnt|opt|config|app|srv|var/lib|music|media)(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$`)
 	env        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	subnet     = regexp.MustCompile(`^(?:local|unreachable|blackhole|prohibit|broadcast|throw)$`)
 	ErrInvalid = errors.New("invalid parameter or unsupported operation")
@@ -253,11 +253,9 @@ func (b *limitBuffer) Write(p []byte) (int, error) {
 func Run(ctx context.Context, extra []string, args ...string) (string, error) {
 	return run(ctx, extra, nil, args...)
 }
-func run(ctx context.Context, extra []string, auth *os.File, args ...string) (string, error) {
+func run(ctx context.Context, extra []string, files []*os.File, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "./nekopod", args...)
-	if auth != nil {
-		cmd.ExtraFiles = []*os.File{auth}
-	}
+	cmd.ExtraFiles = files
 	cmd.Env = append([]string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}, extra...)
 	out := &limitBuffer{Max: 4 << 20}
 	errout := &limitBuffer{Max: 8192}
@@ -304,23 +302,25 @@ type Network struct {
 }
 
 type Snapshot struct {
-	RegistryAuth   bool
-	PrivateCatalog bool
-	RegistryCA     bool
-	RegistrySearch bool
-	Rebuild        bool
-	ShareMounts    bool
-	ProxyProfiles  bool
-	Limits         Limits
-	Compose        bool
-	PodCreation    bool
-	PodMembers     bool
-	Containers     []Container
-	Images         []Image
-	Volumes        []Volume
-	Networks       []Network
-	Pods           []Pod
-	Info           struct {
+	RegistryAuth     bool
+	PrivateCatalog   bool
+	RegistryCA       bool
+	RegistryPush     bool
+	ProjectDirectory bool
+	RegistrySearch   bool
+	Rebuild          bool
+	ShareMounts      bool
+	ProxyProfiles    bool
+	Limits           Limits
+	Compose          bool
+	PodCreation      bool
+	PodMembers       bool
+	Containers       []Container
+	Images           []Image
+	Volumes          []Volume
+	Networks         []Network
+	Pods             []Pod
+	Info             struct {
 		Version struct{ Version string }
 		Host    struct {
 			Kernel, Arch, CgroupVersion, NetworkBackend string
@@ -386,6 +386,8 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.RegistryAuth = true
 	s.PrivateCatalog = true
 	s.RegistryCA = true
+	s.RegistryPush = true
+	s.ProjectDirectory = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true
 	s.Limits = DetectLimits()

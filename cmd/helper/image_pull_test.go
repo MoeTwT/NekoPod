@@ -12,7 +12,7 @@ import (
 )
 
 func TestTransferOwnershipAndCancel(t *testing.T) {
-	var tracker pullTracker
+	var tracker transferTracker
 	var l lane
 	started := make(chan engine.Request, 1)
 	run := func(ctx context.Context, q engine.Request) (any, error) {
@@ -54,7 +54,7 @@ func TestTransferOwnershipAndCancel(t *testing.T) {
 	l.write.Unlock()
 }
 func TestTransferChecksAndErrors(t *testing.T) {
-	var tracker pullTracker
+	var tracker transferTracker
 	var l lane
 	run := func(ctx context.Context, q engine.Request) (any, error) {
 		return nil, errors.New("upstream private detail")
@@ -88,7 +88,7 @@ func TestTransferChecksAndErrors(t *testing.T) {
 	}
 }
 func TestTransferShutdown(t *testing.T) {
-	var tracker pullTracker
+	var tracker transferTracker
 	var l lane
 	_, e := tracker.start(&l, proxy.Policy{}, "docker.io/library/sample:stable", "@direct", func(ctx context.Context, q engine.Request) (any, error) { <-ctx.Done(); return nil, ctx.Err() })
 	if e != nil {

@@ -12,7 +12,7 @@ let view: EditorView;
 onMounted(() => {
   const language = yaml();
   const keys =
-    "services image volumes ports command environment entrypoint depends_on restart read_only cpuset cpus pids_limit mem_limit cpu_shares".split(
+    "services image container_name user volumes ports command environment entrypoint depends_on restart read_only cpuset cpus pids_limit mem_limit cpu_shares".split(
       " ",
     );
   const dark = getComputedStyle(host.value!).colorScheme === "dark";

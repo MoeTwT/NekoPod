@@ -31,7 +31,7 @@ func checkBinding(p engine.Binding) error {
 }
 func preflight(owner string, s engine.Snapshot, p compose.Plan) error {
 	for _, v := range p.Services {
-		if e := shares.check(v.Request.Shares); e != nil {
+		if e := shares.checkRequest(v.Request); e != nil {
 			return fmt.Errorf("%s: %w", v.Name, e)
 		}
 		if e := s.Limits.Check(v.Request); e != nil {
@@ -39,7 +39,7 @@ func preflight(owner string, s engine.Snapshot, p compose.Plan) error {
 		}
 		for _, c := range s.Containers {
 			if c.Owner != owner && slices.Contains(c.Names, v.Request.Target) {
-				return fmt.Errorf("容器名冲突: %s", v.Name)
+				return fmt.Errorf("容器名冲突: %s", v.Request.Target)
 			}
 		}
 		for _, b := range v.Request.Managed.Ports {
