@@ -89,7 +89,14 @@ const mock = {
     Mounts: [m],
   },
   "registry-search": {
-    Repositories: [{ Name: "example/demo", Stars: 1, Pulls: 2 }],
+    Repositories: [
+      { Name: "example/demo", Stars: 1, Pulls: 2 },
+      { Name: "example/demo-web", Stars: 3, Pulls: 4 },
+    ],
+  },
+  "registry-tags": {
+    Tags: [{ Name: "latest", Platforms: ["amd64"] }],
+    More: true,
   },
   "image-ports": ["80/tcp", "53/udp"],
   "image-pull-status": {},
@@ -157,7 +164,10 @@ const mock = {
           if (b.Targets.includes(m.Id)) m.Connected = a === "network-connect";
         return r.fulfill({ json: { Changed: b.Targets.length } });
       }
-      if (a === "image-pull") mock["image-transfer-status"] = mock[a];
+      if (a === "image-pull")
+        mock[
+          status.RegistryPush ? "image-transfer-status" : "image-pull-status"
+        ] = mock[a];
       if (a === "image-transfer-cancel") {
         mock[a] = {
           ...mock["image-transfer-status"],
@@ -168,6 +178,17 @@ const mock = {
       }
       if (a === "registry-search" && !searches++)
         return r.fulfill({ status: 502, json: { error: "test unavailable" } });
+      if (a === "registry-tags") {
+        if (b.Target === "example/demo")
+          return r.fulfill({
+            status: 502,
+            json: { error: "tags unavailable" },
+          });
+        if (b.Page === 2)
+          return r.fulfill({
+            json: { Tags: [{ Name: "stable", Platforms: ["amd64"] }] },
+          });
+      }
       if (!(a in mock)) errors.push("Unexpected action: " + a);
       return r.fulfill({ json: mock[a] || {} });
     }
@@ -179,7 +200,9 @@ const mock = {
   const click = (name) => p.getByRole("button", { name, exact: true }).click(),
     open = () => p.goto("https://nekopod.test/index.html");
   const bar = p.getByRole("progressbar", { name: "任务进度" }),
-    transfer = p.locator(".transfer"),
+    transfer = p.locator(".image-table tbody.transfer"),
+    transferBar = transfer.getByRole("progressbar"),
+    transferLogs = transfer.getByRole("button", { name: "任务日志" }),
     log = p.locator(".task-log"),
     imageName = p.getByLabel("完整镜像地址"),
     pullDialog = p.getByRole("dialog", { name: "拉取镜像" }),
@@ -204,12 +227,23 @@ const mock = {
       await p.emulateMedia({ colorScheme });
       await p.setViewportSize({ width, height });
       await open();
-      await p.getByTitle("容器详情").first().waitFor();
+      await p.getByRole("button", { name: "查看容器" }).waitFor();
+      assert.equal(await p.locator("main table").count(), 0);
+      assert.equal(
+        await p.getByRole("button", { name: "创建容器" }).count(),
+        0,
+      );
+      await p.locator(".security-note").waitFor();
       assert.equal(
         await p.getByText("v" + version + " · 预览版", { exact: true }).count(),
         1,
       );
+      await click("查看容器");
+      await p.getByTitle("容器详情").first().waitFor();
       assert.equal(await p.getByText("已暂停", { exact: true }).count(), 0);
+      await click("概览");
+      await click("查看本地镜像");
+      await p.locator(".image-table").waitFor();
       for (const name of [
         "概览",
         "容器",
@@ -469,18 +503,73 @@ const mock = {
     assert.equal(await p.getByRole("button", { name: "已暂停" }).count(), 0);
     console.log("image filter, details OK");
     await click("镜像");
-    await click("镜像仓库");
-    await p.getByLabel("搜索镜像仓库").fill("demo");
-    await click("搜索");
+    const browseCatalog = async () => {
+      await click("镜像仓库");
+      await p.getByLabel("搜索镜像仓库").fill("demo");
+      await click("搜索");
+    };
+    const repos = p.locator(".catalog .repo-item"),
+      download = p.locator(".catalog .download"),
+      tags = p.getByRole("dialog", { name: "选择标签" }),
+      tag = tags.getByRole("combobox", { name: "镜像标签" }),
+      confirm = tags.getByRole("button", { name: "下载", exact: true }),
+      pulls = () => checks.filter((b) => b.Action === "image-pull"),
+      localRow = (name) =>
+        p.locator(".image-table tr").filter({ hasText: name });
+    const downloadTag = async (name) => {
+      const before = pulls().length;
+      mock["image-pull"] = { ID: name, Image: name, Done: true };
+      status.Images.push({
+        Id: "e".repeat(64),
+        Names: [name],
+        Size: 1024,
+        Containers: 0,
+      });
+      await confirm.click();
+      await tags.waitFor({ state: "hidden" });
+      await localRow(name).getByTitle("创建容器").waitFor();
+      assert.equal(pulls().length, before + 1);
+      assert.equal(pulls().at(-1).Image, name);
+      assert.equal(await pullDialog.count(), 0);
+      assert.equal(await transfer.count(), 0);
+      assert.equal(await p.getByText("拉取完成").count(), 0);
+      status.Images.pop();
+    };
+    await browseCatalog();
     await click("重试");
-    await click("拉取 latest");
-    await p.getByLabel("完整镜像地址").waitFor();
+    await repos.nth(1).waitFor();
+    assert.equal(await download.count(), 1);
+    assert.ok(await download.isDisabled());
+    await repos.first().click();
+    await repos.nth(1).click();
+    assert.equal(await repos.first().getAttribute("aria-pressed"), "false");
+    assert.equal(await repos.nth(1).getAttribute("aria-pressed"), "true");
+    assert.equal(checks.filter((b) => b.Action === "registry-tags").length, 0);
+    await download.click();
+    assert.equal(await tag.inputValue(), "latest");
+    await tag.click();
+    await tags.getByText("加载更多标签").click();
+    await tags.getByRole("option", { name: /stable/ }).click();
+    assert.equal(await tag.inputValue(), "stable");
+    assert.equal(pulls().length, 0);
     assert.equal(
-      await p.getByLabel("完整镜像地址").inputValue(),
-      "docker.io/example/demo:latest",
+      checks.findLast((b) => b.Action === "registry-tags").Target,
+      "example/demo-web",
     );
+    await downloadTag("docker.io/example/demo-web:stable");
+    await p.setViewportSize({ width: 560, height: 520 });
+    await browseCatalog();
+    await repos.first().dblclick();
+    await tags.getByText(/无法读取标签/).waitFor();
+    await tag.fill("v2:bad");
+    assert.ok(await confirm.isDisabled());
+    await tag.fill("v2");
+    await noOverflow("main,.catalog,dialog");
+    await downloadTag("docker.io/example/demo:v2");
     assert.equal(checks.filter((b) => b.Action === "pull").length, 0);
-    console.log("registry retry, pull confirmation OK");
+    console.log(
+      "registry retry, shared download, tag selection and manual fallback OK",
+    );
 
     const reference = "docker.io/example/player:latest";
     const pull = async (ID, message) => {
@@ -491,14 +580,16 @@ const mock = {
         Progress: task("连接仓库", message),
       };
       await startPull();
-      await log.filter({ hasText: message }).waitFor();
+      await transferLogs.waitFor();
+      assert.equal(await transferLogs.getAttribute("aria-expanded"), "false");
+      await transferLogs.click();
+      await transfer.getByText(message, { exact: false }).first().waitFor();
       const request = checks.findLast((b) => b.Action === "image-pull");
       assert.equal(request.Image, reference);
       assert.equal(request.Proxy, "@direct");
     };
     status.Images = [];
     status.RegistryPush = true;
-    await p.setViewportSize({ width: 560, height: 520 });
     await open();
     await click("镜像");
     await p
@@ -515,13 +606,13 @@ const mock = {
     await click("拉取方式");
     await p.getByRole("option", { name: "仅本次直连" }).click();
     await pull("pull-1", "已连接仓库");
-    assert.equal(await bar.getAttribute("value"), null);
+    assert.equal(await transferBar.getAttribute("value"), null);
     assert.equal(
       await p.getByText("暂无镜像", { exact: true }).isVisible(),
       false,
     );
-    await transfer.locator("summary").click();
-    assert.equal(await log.isVisible(), false);
+    await transferLogs.click();
+    assert.equal(await transferLogs.getAttribute("aria-expanded"), "false");
     mock["image-transfer-status"].Progress = {
       ...task("下载镜像层", "已连接仓库", "下载镜像层 " + "a".repeat(64)),
       Unit: "bytes",
@@ -532,11 +623,26 @@ const mock = {
       .getByText(/25\s*%/)
       .first()
       .waitFor();
-    assert.equal(await bar.evaluate((el) => el.position), 0.25);
-    assert.equal(await log.isVisible(), false);
-    await transfer.locator("summary").click();
-    await log.filter({ hasText: "下载镜像层" }).waitFor();
-    await noOverflow("main,.task-progress,.task-log");
+    assert.equal(await transferBar.evaluate((el) => el.position), 0.25);
+    await transfer.getByText(/当前层/).waitFor();
+    Object.assign(mock["image-transfer-status"].Progress, {
+      MeasuredLayers: 3,
+      Current: 3145728,
+      Total: 6291456,
+    });
+    await transfer.getByText(/已知 3 层/).waitFor();
+    await transfer.getByText("50%", { exact: true }).waitFor();
+    assert.equal(await transferBar.evaluate((el) => el.position), 0.5);
+    assert.equal(await transferLogs.getAttribute("aria-expanded"), "false");
+    await transferLogs.click();
+    await transfer.getByText(/下载镜像层 a+/).waitFor();
+    assert.equal(
+      await transfer
+        .locator(".task-log")
+        .evaluate((el) => getComputedStyle(el).textAlign),
+      "left",
+    );
+    await noOverflow("main,.image-table,.transfer,.task-log");
     await click("取消拉取");
     await transfer.getByText("已取消拉取", { exact: false }).first().waitFor();
     assert.equal(
@@ -545,7 +651,7 @@ const mock = {
     );
     await click("重新拉取");
     assert.equal(await imageName.inputValue(), reference);
-    assert.equal(checks.filter((b) => b.Action === "image-pull").length, 1);
+    assert.equal(pulls().length, 3);
     await pull("pull-2", "重新连接");
 
     // Completion while this view is unmounted must refresh the image list.
@@ -562,7 +668,9 @@ const mock = {
     ];
     status.Networks = [{ Name: "nekopod", Driver: "bridge", Subnets: [] }];
     await click("镜像");
-    await transfer.getByRole("button", { name: "创建容器" }).click();
+    await localRow(reference).getByTitle("创建容器").click();
+    assert.equal(await transfer.count(), 0);
+    assert.equal(await p.getByText("拉取完成").count(), 0);
     const create = p.getByRole("dialog", { name: "创建容器" });
     assert.equal(
       await create
@@ -591,15 +699,24 @@ const mock = {
     console.log("short name, progress, logs, cancel, retry and create OK");
 
     status.RegistryPush = false;
+    status.TaskHistory = false;
     mock["image-pull-status"] = { ID: "old", Image: reference, Done: false };
     await open();
     await click("镜像");
-    await bar.waitFor();
-    assert.equal(await bar.getAttribute("value"), null);
+    await transferBar.waitFor();
+    assert.equal(await transferBar.getAttribute("value"), null);
     assert.ok(
       await transfer.getByRole("button", { name: "取消拉取" }).isEnabled(),
     );
     assert.equal(await log.count(), 0);
+    const historyRequests = () =>
+      checks.filter((b) => b.Action === "task-history").length;
+    const beforeHistory = historyRequests();
+    await click("日志");
+    await p.getByText(reference, { exact: true }).waitFor();
+    await click("删除项目");
+    await p.getByText("清除示例服务").waitFor();
+    assert.equal(historyRequests(), beforeHistory);
     assert.deepEqual(errors, []);
     console.log("legacy helper fallback OK");
   } catch (e) {

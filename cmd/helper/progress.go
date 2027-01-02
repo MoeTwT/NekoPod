@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,20 +12,23 @@ import (
 	"github.com/MoeTwT/NekoPod/internal/engine"
 )
 
-const maxTaskLogs = 64
+const (
+	maxTaskLogs   = 64
+	maxTaskLayers = 256
+)
 
 type progressView struct {
 	Stage, Unit      string
 	Logs             []string
 	Current, Total   int64
 	Started, Updated int64
+	MeasuredLayers   int `json:",omitempty"`
 }
 
 type taskProgress struct {
 	mu       sync.Mutex
 	view     progressView
 	finished bool
-	active   string
 	layers   map[string]engine.TransferProgress
 }
 
@@ -39,7 +43,33 @@ func newTaskProgress(stage string) *taskProgress {
 func (p *taskProgress) MarshalJSON() ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return json.Marshal(p.view)
+	// Podman redraws several layers per tick. Sum the latest samples once
+	// per poll, not on every redraw. Future layers and cache hits have no
+	// measured size, so this is never a whole-image percentage.
+	view := p.view
+	var active string
+	for _, layer := range p.layers {
+		if layer.Cached || layer.Total == 0 {
+			continue
+		}
+		view.Current += layer.Current
+		view.Total += layer.Total
+		view.MeasuredLayers++
+		if !layer.Done {
+			active = layer.Layer
+		}
+	}
+	if active == "" {
+		// Only unknown-size layers or processing remain. Don't show 100%.
+		return json.Marshal(p.view)
+	}
+	view.Unit = "bytes"
+	if view.MeasuredLayers == 1 {
+		view.Stage = "传输镜像层 " + active
+	} else {
+		view.Stage = "传输镜像层（已知 " + strconv.Itoa(view.MeasuredLayers) + " 层）"
+	}
+	return json.Marshal(view)
 }
 
 func (p *taskProgress) attach(ctx context.Context) context.Context {
@@ -75,11 +105,10 @@ func (p *taskProgress) setStage(stage string, finish bool) {
 	p.phase(stage)
 }
 
-// phase and log run with the task lock held. Keep the UI's byte counter
-// strictly scoped to one layer and clear it on every transition.
+// phase and log run with the task lock held. A retry, another image or
+// a different step invalidates all previously observed layers.
 func (p *taskProgress) phase(stage string) {
 	clear(p.layers)
-	p.active, p.view.Unit, p.view.Current, p.view.Total = "", "", 0, 0
 	if p.view.Stage != stage {
 		p.log(stage)
 	}
@@ -112,7 +141,7 @@ func (p *taskProgress) transfer(v engine.TransferProgress) {
 	case "retry":
 		p.phase("传输失败，正在重试")
 	case "layers":
-		if layerID.MatchString(v.Layer) && v.Current >= 0 && v.Total >= v.Current {
+		if layerID.MatchString(v.Layer) && v.Current >= 0 && v.Total >= v.Current && v.Total <= (1<<63-1)/maxTaskLayers {
 			p.layer(v)
 		}
 	}
@@ -123,44 +152,27 @@ func (p *taskProgress) layer(v engine.TransferProgress) {
 		p.layers = make(map[string]engine.TransferProgress)
 	}
 	prev, seen := p.layers[v.Layer]
-	if prev.Done || (!seen && len(p.layers) >= 256) {
+	if prev.Done || (!seen && len(p.layers) >= maxTaskLayers) {
 		return
 	}
-	p.layers[v.Layer] = v
+	// A name-only redraw tells us nothing new about a measured layer.
+	if seen && !v.Done && v.Total == 0 {
+		return
+	}
+	p.view.Stage = "处理镜像层"
 	p.view.Updated = time.Now().Unix()
 	label := "镜像层 " + v.Layer
 	if v.Done {
 		if v.Cached {
 			p.log(label + " 已复用")
 		} else {
+			// The final "done" line normally has no byte counts.
+			v.Total = max(v.Total, prev.Total)
+			v.Current = v.Total
 			p.log(label + " 已完成")
-		}
-		if p.active != "" && p.active != v.Layer {
-			return
-		}
-		// A second layer may be stalled, with no new frames arriving.
-		// Display its last real measurement rather than losing the sample.
-		p.active, p.view.Unit, p.view.Current, p.view.Total = "", "", 0, 0
-		p.view.Stage = "处理镜像层"
-		v = engine.TransferProgress{}
-		for _, other := range p.layers {
-			if !other.Done && other.Total > v.Total {
-				v = other
-			}
-		}
-		if v.Total == 0 {
-			return
 		}
 	} else if !seen {
 		p.log("传输" + label)
 	}
-	// Podman redraws parallel layers together. Keep the same measured layer
-	// selected until it finishes instead of jumping between percentages.
-	if p.active == "" || p.active == v.Layer {
-		p.view.Stage = "传输镜像层 " + v.Layer
-		if v.Total > 0 {
-			p.active, p.view.Unit = v.Layer, "bytes"
-			p.view.Current, p.view.Total = v.Current, v.Total
-		}
-	}
+	p.layers[v.Layer] = v
 }

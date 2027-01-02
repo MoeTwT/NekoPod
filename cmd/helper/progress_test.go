@@ -32,17 +32,28 @@ func TestTaskProgress(t *testing.T) {
 	a := engine.TransferProgress{Stage: "layers", Layer: "aaaaaaaaaaaa", Current: 7, Total: 9}
 	p.transfer(a)
 	p.transfer(a)
-	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "bbbbbbbbbbbb", Current: 1, Total: 8})
-	if v := snapshot(); v.Unit != "bytes" || v.Current != 7 || v.Total != 9 || len(v.Logs) != 3 {
-		t.Fatal("wrong layer or duplicate bytes", v)
+	if v := snapshot(); v.Unit != "bytes" || v.Current != 7 || v.Total != 9 || v.MeasuredLayers != 1 || len(v.Logs) != 2 {
+		t.Fatal("single layer or duplicate bytes", v)
 	}
-	a.Done = true
+	b := engine.TransferProgress{Stage: "layers", Layer: "bbbbbbbbbbbb", Current: 1, Total: 8}
+	p.transfer(b)
+	p.transfer(b)
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: b.Layer})
+	if v := snapshot(); v.Current != 8 || v.Total != 17 || v.MeasuredLayers != 2 || len(v.Logs) != 3 || !strings.Contains(v.Stage, "已知 2 层") {
+		t.Fatal("parallel layer totals", v)
+	}
+	a.Current, a.Total, a.Done = 0, 0, true
 	p.transfer(a)
 	p.transfer(a)
-	if v := snapshot(); v.Unit != "bytes" || v.Current != 1 || v.Total != 8 || len(v.Logs) != 4 {
-		t.Fatal("stale layer", v)
+	b.Current = 4
+	p.transfer(b)
+	if v := snapshot(); v.Unit != "bytes" || v.Current != 13 || v.Total != 17 || v.MeasuredLayers != 2 || len(v.Logs) != 4 {
+		t.Fatal("missing completed layer or stale bytes", v)
 	}
 	p.transfer(engine.TransferProgress{Stage: "retry"})
+	if v := snapshot(); v.Unit != "" || v.Total != 0 || v.MeasuredLayers != 0 {
+		t.Fatal("stale bytes on retry", v)
+	}
 	a.Cached = true
 	p.transfer(a)
 	if v := snapshot(); !strings.Contains(v.Logs[len(v.Logs)-1], "已复用") {
@@ -77,4 +88,33 @@ func TestTaskProgressConcurrentAndBounded(t *testing.T) {
 	if len(p.view.Logs) != maxTaskLogs || p.view.Total != 0 || p.view.Current != 0 {
 		t.Fatal("invalid bounded history")
 	}
+}
+
+func TestTaskProgressUnknownLayers(t *testing.T) {
+	p := newTaskProgress("准备")
+	check := func(current, total int64, n int) {
+		t.Helper()
+		var v progressView
+		b, err := json.Marshal(p)
+		if err != nil || json.Unmarshal(b, &v) != nil || v.MeasuredLayers != n || v.Current != current || v.Total != total || (v.Unit == "bytes") != (n != 0) {
+			t.Fatalf("invalid measured progress %s, %v", b, err)
+		}
+	}
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "000000000000"})
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "111111111111", Done: true})
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "222222222222", Total: 1<<63 - 1})
+	check(0, 0, 0)
+	a := engine.TransferProgress{Stage: "layers", Layer: "aaaaaaaaaaaa", Total: 200}
+	b := engine.TransferProgress{Stage: "layers", Layer: "bbbbbbbbbbbb", Current: 20, Total: 100}
+	p.transfer(a)
+	p.transfer(b)
+	check(20, 300, 2)
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: a.Layer, Done: true, Cached: true})
+	check(20, 100, 1)
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: b.Layer, Done: true})
+	check(0, 0, 0)
+	p.transfer(engine.TransferProgress{Stage: "layers", Layer: "cccccccccccc", Current: 10, Total: 300})
+	check(110, 400, 2)
+	p.transfer(engine.TransferProgress{Stage: "config"})
+	check(0, 0, 0)
 }

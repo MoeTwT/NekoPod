@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import { ChevronRight, Search, ScrollText, RefreshCw } from "@lucide/vue";
 import { call, useEngine } from "./store";
+import type { Transfer } from "./ImageTransfer.vue";
 import type { Progress } from "./TaskProgress.vue";
 
 const actions: Record<string, string> = {
@@ -67,11 +68,61 @@ const filtered = computed(() =>
 );
 const controller = new AbortController();
 let timer: number;
+// Older helpers expose the last image and project jobs independently.
+// Keep only the same public fields as task-history, never a raw request or error.
+async function recentJobs() {
+  const caps = store.data;
+  const [transfer, project] = await Promise.all([
+    caps?.RegistrySearch
+      ? call(
+          {
+            Action: caps.RegistryPush
+              ? "image-transfer-status"
+              : "image-pull-status",
+          },
+          controller.signal,
+        )
+      : undefined,
+    caps?.Compose
+      ? call({ Action: "project-list" }, controller.signal)
+      : undefined,
+  ]);
+  const result: Entry[] = [];
+  function add(
+    j: Pick<Transfer, "ID" | "Done" | "Progress" | "Error"> & {
+      Canceled?: boolean;
+    },
+    Action: string,
+    Target: string,
+  ) {
+    result.push({
+      ID: j.ID,
+      Action,
+      Target,
+      Progress: j.Progress,
+      Time: j.Progress?.Started || 0,
+      State: !j.Done
+        ? "running"
+        : j.Canceled
+          ? "canceled"
+          : j.Error
+            ? "failed"
+            : "success",
+    });
+  }
+  if (transfer?.ID)
+    add(transfer, transfer.Push ? "image-push" : "image-pull", transfer.Image);
+  const last = project?.Last;
+  if (last?.ID) add(last, last.Action, last.Name);
+  return result.sort((a, b) => b.Time - a.Time);
+}
 async function reload() {
-  if (loading.value || !store.data?.TaskHistory) return;
+  if (loading.value || !store.data) return;
   loading.value = true;
   try {
-    entries.value = await call({ Action: "task-history" }, controller.signal);
+    entries.value = store.data.TaskHistory
+      ? await call({ Action: "task-history" }, controller.signal)
+      : await recentJobs();
     error.value = "";
   } catch (e) {
     error.value = (e as Error).message;
@@ -82,7 +133,13 @@ async function reload() {
 onMounted(() => {
   reload();
   timer = window.setInterval(() => {
-    if (!document.hidden && store.shown) reload();
+    if (
+      !document.hidden &&
+      store.shown &&
+      (store.data?.TaskHistory ||
+        entries.value.some((x) => x.State === "running"))
+    )
+      reload();
   }, 3000);
 });
 onUnmounted(() => {
@@ -92,14 +149,14 @@ onUnmounted(() => {
 defineExpose({ reload });
 </script>
 <template>
-  <section v-if="!store.data?.TaskHistory" class="empty">
-    <ScrollText />请更新本机管理服务后查看操作日志
-  </section>
-  <section v-else class="resource-panel">
+  <section class="resource-panel">
     <div class="tools resource-tools">
       <h2>
         操作记录 <small>{{ filtered.length }}</small>
       </h2>
+      <small v-if="!store.data?.TaskHistory"
+        >旧版管理服务仅保留最近的项目和镜像任务</small
+      >
       <span class="grow" />
       <label class="search"
         ><Search /><input
@@ -125,9 +182,11 @@ defineExpose({ reload });
             <tr :class="{ selected: expanded === item.ID }">
               <td>
                 {{
-                  new Date(item.Time * 1000).toLocaleString(undefined, {
-                    hour12: false,
-                  })
+                  item.Time
+                    ? new Date(item.Time * 1000).toLocaleString(undefined, {
+                        hour12: false,
+                      })
+                    : "—"
                 }}
               </td>
               <td>
