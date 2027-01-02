@@ -167,6 +167,8 @@ const catalog = ref(false),
   transferID = ref(""),
   startingTransfer = ref<Transfer>(),
   transferBusy = ref(false),
+  transferring = ref(""),
+  dismissedTransfer = ref(""),
   lastPullRoute = ref("");
 const browsing = computed(
   () => page.value === "Images" && catalog.value && store.data?.RegistrySearch,
@@ -182,6 +184,23 @@ function localImages() {
   catalog.value = false;
   query.value = "";
   store.refresh();
+}
+async function startDownload(image: string, proxy = catalogProxy.value) {
+  if (transferBusy.value) throw Error("已有镜像正在传输");
+  if (proxy === "@") throw Error("请先填写临时代理地址");
+  const transfer: Transfer = await call({
+    Action: "image-pull",
+    Image: image,
+    Proxy: proxy,
+  });
+  // Don't retain a temporary URL or silently retry it over a different route.
+  lastPullRoute.value = !proxy || proxy.startsWith("@") ? proxy : "@";
+  catalog.value = false;
+  query.value = "";
+  startingTransfer.value = transfer;
+  transferStarted(transfer.ID);
+  await nextTick();
+  startingTransfer.value = undefined;
 }
 function fromRegistry(image: string, connection?: string) {
   open("pull");
@@ -287,13 +306,11 @@ const bytes = (n = 0) =>
   n >= 2 ** 30
     ? (n / 2 ** 30).toFixed(1) + " GB"
     : (n / 2 ** 20).toFixed(1) + " MB";
-const resourceIcon = computed(() =>
-  page.value === "overview" ? Box : tabs.find((t) => t[0] === page.value)?.[2],
-);
+const resourceIcon = computed(() => tabs.find((t) => t[0] === page.value)?.[2]);
 const emptyHint = computed(
   () =>
     ({
-      overview: "拉取镜像后，即可创建第一个容器。",
+      overview: "",
       Containers: "拉取镜像后，即可创建第一个容器。",
       Pods: "创建 Pod，让多个容器共享网络和端口。",
       Images: "搜索镜像仓库，或按镜像名拉取。",
@@ -308,11 +325,10 @@ const resourceRows = computed(
   () =>
     (page.value === "history" ||
     page.value === "mcp" ||
-    page.value === "projects"
+    page.value === "projects" ||
+    page.value === "overview"
       ? []
-      : page.value === "overview"
-        ? containers.value
-        : store.data?.[page.value]) || [],
+      : store.data?.[page.value]) || [],
 );
 const filtered = computed(() => !!query.value.trim() || !!stateFilter.value);
 function clearFilters() {
@@ -322,6 +338,12 @@ function clearFilters() {
 const rows = computed(() =>
   resourceRows.value.filter(
     (r) =>
+      !(
+        page.value === "Images" &&
+        transferBusy.value &&
+        r.Names?.length === 1 &&
+        r.Names[0] === transferring.value
+      ) &&
       (!stateFilter.value ||
         r.State === stateFilter.value ||
         (stateFilter.value === "stopped" && r.State === "exited")) &&
@@ -366,9 +388,9 @@ const add = computed(
   () =>
     ({
       projects: "",
-      overview: "create",
+      overview: "",
       Containers: "create",
-      Images: "pull",
+      Images: browsing.value ? "" : "pull",
       Pods: store.data?.PodMembers ? "pod-create" : "",
       Volumes: "volume-create",
       Networks: "network-create",
@@ -376,9 +398,7 @@ const add = computed(
       mcp: "",
     })[page.value],
 );
-const isContainer = computed(() =>
-  ["Containers", "overview"].includes(page.value),
-);
+const isContainer = computed(() => page.value === "Containers");
 const mode = computed(() =>
   [
     "create",
@@ -582,20 +602,7 @@ async function submit() {
       });
     } else {
       if (modal.value === "pull" && store.data?.RegistrySearch) {
-        const transfer = await call({
-          Action: "image-pull",
-          Image: spec.Image,
-          Proxy: spec.Proxy,
-        });
-        // Retain only a named routing choice, never a temporary proxy URL.
-        lastPullRoute.value =
-          !spec.Proxy || spec.Proxy.startsWith("@") ? spec.Proxy : "@";
-        // Render the accepted task immediately, even if its first poll is slow.
-        startingTransfer.value = transfer;
-        transferStarted(transfer.ID);
-        await nextTick();
-        startingTransfer.value = undefined;
-        query.value = "";
+        await startDownload(spec.Image, spec.Proxy);
         modal.value = "";
         f.value = empty();
         return;
@@ -774,25 +781,14 @@ async function submit() {
         @close="pushSource = undefined"
         @started="transferStarted"
       />
-      <ImageTransfer
-        v-if="page === 'Images' && store.data?.RegistrySearch"
-        :key="transferID"
-        :initial="startingTransfer"
-        @local="localImages"
-        @busy="transferBusy = $event"
-        @retry="retryPull"
-        @create="open('create', $event)"
-      />
       <Registry
         ref="browser"
         v-if="browsing"
         v-model="catalogProxy"
-        @pull="fromRegistry"
+        :transfer-busy="transferBusy"
+        :download="startDownload"
       />
-      <section
-        class="empty"
-        v-else-if="page === 'mcp' && plaintext && !store.error"
-      >
+      <section class="empty" v-if="page === 'mcp' && plaintext && !store.error">
         <ShieldAlert />
         <h2>请通过 HTTPS 登录 DSM 后再管理 MCP 密钥</h2>
       </section>
@@ -972,6 +968,7 @@ async function submit() {
           <small
             v-if="
               page === 'Images' &&
+              !browsing &&
               store.data?.RegistrySearch &&
               !store.data.RegistryAuth
             "
@@ -980,20 +977,19 @@ async function submit() {
           <small
             v-if="
               page === 'Images' &&
+              !browsing &&
               store.data?.RegistryAuth &&
               !store.data.RegistryPush
             "
             >推送镜像需本机服务 0.6.7 或更高版本。</small
           >
           <section
-            v-if="page !== 'Images' || !transferBusy || resourceRows.length"
+            v-if="page !== 'overview'"
+            v-show="!browsing"
             class="resource-panel"
             :aria-label="isContainer ? '容器列表' : title"
           >
             <div class="tools resource-tools">
-              <h2 v-if="page === 'overview'">
-                容器 <small>{{ containers.length }}</small>
-              </h2>
               <div
                 v-if="isContainer"
                 class="state-filter"
@@ -1078,6 +1074,16 @@ async function submit() {
                     <th>操作</th>
                   </tr>
                 </thead>
+                <ImageTransfer
+                  v-if="page === 'Images' && store.data?.RegistrySearch"
+                  :key="transferID"
+                  :initial="startingTransfer"
+                  :dismissed="dismissedTransfer"
+                  @dismiss="dismissedTransfer = $event"
+                  @busy="transferBusy = $event"
+                  @visible="transferring = $event"
+                  @retry="retryPull"
+                />
                 <tbody>
                   <tr v-for="r in rows" :key="r.Id || r.Name">
                     <td>
@@ -1249,6 +1255,7 @@ async function submit() {
                           ><button
                             v-if="store.data?.RegistryPush"
                             title="推送镜像"
+                            :disabled="transferBusy"
                             @click="pushSource = r"
                           >
                             <ArrowUpFromLine /></button
@@ -1261,6 +1268,7 @@ async function submit() {
                           ><button
                             v-if="!r.Containers"
                             title="删除镜像"
+                            :disabled="transferBusy"
                             @click="open('rmi', r)"
                           >
                             <Trash2 /></button
@@ -1323,7 +1331,10 @@ async function submit() {
                 </tbody>
               </table>
             </div>
-            <section class="empty resource-empty" v-if="!rows.length">
+            <section
+              class="empty resource-empty"
+              v-if="!rows.length && !(page === 'Images' && transferring)"
+            >
               <div class="empty-icon">
                 <component :is="filtered ? SearchX : resourceIcon" />
               </div>

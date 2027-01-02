@@ -5,6 +5,7 @@ export type Progress = {
   Current?: number;
   Total?: number;
   Unit?: string;
+  MeasuredLayers?: number;
   Started: number;
   Updated: number;
 };
