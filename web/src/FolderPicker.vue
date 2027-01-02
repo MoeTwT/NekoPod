@@ -9,7 +9,6 @@ import {
   RefreshCw,
   X,
   Check,
-  ShieldCheck,
   ArrowUp,
   LockKeyhole,
 } from "@lucide/vue";
@@ -44,8 +43,7 @@ const path = ref(""),
   saving = ref(false),
   write = ref(false),
   revoke = ref(""),
-  page = ref(0),
-  shortcuts = ref(false);
+  page = ref(0);
 const secure = location.protocol === "https:";
 const active = computed(() => props.choices.find((c) => c.Path === path.value));
 const parts = computed(() =>
@@ -60,17 +58,22 @@ const parts = computed(() =>
         .join("/"),
     })),
 );
-const paths = computed(() =>
-  shortcuts.value
-    ? props.choices.map((c) => c.Path)
-    : result.value?.Paths || [],
+const matches = (p: string) =>
+  p.toLowerCase().includes(search.value.trim().toLowerCase());
+const shortcuts = computed(() =>
+  path.value ? [] : props.choices.filter((c) => matches(c.Path)),
 );
-const shown = computed(() =>
-  path.value && !shortcuts.value
-    ? paths.value
-    : paths.value.filter((p) =>
-        p.toLowerCase().includes(search.value.toLowerCase()),
-      ),
+const shown = computed(() => {
+  const paths = result.value?.Paths || [];
+  return path.value ? paths : paths.filter(matches);
+});
+const canSelect = computed(
+  () =>
+    !!path.value &&
+    !busy.value &&
+    !saving.value &&
+    !error.value &&
+    (active.value ? !active.value.Problem : secure && result.value?.CanGrant),
 );
 const basename = (p: string) => p.split("/").pop();
 let seq = 0,
@@ -82,9 +85,8 @@ async function open(dir: string, filter = "", n = 0) {
   busy.value = true;
   error.value = "";
   revoke.value = "";
-  if (dir !== path.value || shortcuts.value) write.value = false;
+  if (dir !== path.value) write.value = false;
   search.value = filter;
-  shortcuts.value = false;
   try {
     const r: Page = await call({
       Action: "folder-list",
@@ -106,18 +108,8 @@ async function open(dir: string, filter = "", n = 0) {
     if (id === seq) busy.value = false;
   }
 }
-function quick() {
-  clearTimeout(timer);
-  seq++;
-  busy.value = false;
-  shortcuts.value = true;
-  path.value = "";
-  search.value = "";
-  error.value = "";
-  revoke.value = "";
-  write.value = false;
-}
 function filter() {
+  revoke.value = "";
   if (!path.value) return;
   clearTimeout(timer);
   seq++;
@@ -127,6 +119,7 @@ function filter() {
 async function authorize(remove = false) {
   const target = remove ? revoke.value : path.value;
   if (!secure || !target || busy.value || saving.value) return;
+  if (!remove && (!canSelect.value || active.value)) return;
   saving.value = true;
   error.value = "";
   try {
@@ -134,7 +127,7 @@ async function authorize(remove = false) {
       Action: remove ? "folder-revoke" : "folder-grant",
       Target: target,
       Confirm: target,
-      Writable: !remove && write.value,
+      Writable: !remove && write.value && !!result.value?.CanWrite,
     });
     const items: Choice[] = await call({ Action: "folder-choices" });
     emit("changed", items);
@@ -155,8 +148,7 @@ function close() {
 }
 onMounted(() => {
   dialog.value?.showModal();
-  if (!store.data?.FolderBrowser) quick();
-  else open(props.current || "");
+  if (store.data?.FolderBrowser) open("");
 });
 onBeforeUnmount(() => {
   seq++;
@@ -184,49 +176,46 @@ onBeforeUnmount(() => {
           <X />
         </button>
       </header>
-      <div class="tools-row" :inert="saving">
+      <div class="crumbs" :inert="saving">
         <button
-          class="tab"
-          v-if="store.data?.FolderBrowser"
-          :aria-pressed="!shortcuts"
-          @click="open('')"
+          v-if="path"
+          type="button"
+          title="上一级"
+          @click="open(parts.at(-2)?.path || '')"
         >
-          <HardDrive />共享文件夹
+          <ArrowUp />
         </button>
-        <button class="tab" :aria-pressed="shortcuts" @click="quick">
-          <ShieldCheck />已授权
-        </button>
-        <span class="grow" />
-        <label class="find"
-          ><Search /><input
+        <div class="trail">
+          <button
+            v-if="store.data?.FolderBrowser"
+            type="button"
+            @click="open('')"
+          >
+            <HardDrive />{{ path ? "NAS" : "共享文件夹" }}
+          </button>
+          <template v-for="item in parts" :key="item.path">
+            <ChevronRight /><button
+              type="button"
+              @click="open(item.path)"
+              :title="item.path"
+            >
+              {{ item.name }}
+            </button>
+          </template>
+        </div>
+        <label class="find">
+          <Search /><input
             type="search"
             aria-label="搜索当前目录"
             placeholder="搜索当前目录"
             v-model="search"
             @input="filter"
             maxlength="80"
-        /></label>
-      </div>
-      <div class="crumbs" v-if="!shortcuts" :inert="saving">
+          />
+        </label>
         <button
-          title="上一级"
-          :disabled="!path"
-          @click="open(parts.at(-2)?.path || '')"
-        >
-          <ArrowUp />
-        </button>
-        <div class="trail">
-          <button @click="open('')">NAS</button
-          ><template v-for="item in parts" :key="item.path"
-            ><ChevronRight /><button
-              @click="open(item.path)"
-              :title="item.path"
-            >
-              {{ item.name }}
-            </button></template
-          >
-        </div>
-        <button
+          v-if="store.data?.FolderBrowser"
+          type="button"
           title="刷新文件夹"
           @click="open(path, search, page)"
           :disabled="busy"
@@ -234,6 +223,33 @@ onBeforeUnmount(() => {
           <RefreshCw />
         </button>
       </div>
+      <section v-if="shortcuts.length" class="shortcuts" :inert="saving">
+        <h3>快速选择</h3>
+        <div class="entry" v-for="c in shortcuts" :key="c.Path">
+          <button
+            type="button"
+            class="row"
+            :class="{ current: current === c.Path }"
+            :disabled="!!c.Problem"
+            @click="emit('select', c.Path)"
+          >
+            <FolderOpen /><span class="title">{{ c.Path }}</span>
+            <small v-if="c.Problem" class="err">{{ c.Problem }}</small>
+            <span v-else class="badge">{{ c.Writable ? "读写" : "只读" }}</span>
+            <Check v-if="current === c.Path" />
+          </button>
+          <button
+            type="button"
+            class="revoke"
+            v-if="c.ProjectOnly"
+            :disabled="!secure || busy"
+            :title="secure ? '撤销项目目录授权' : '请通过 HTTPS 撤销授权'"
+            @click="revoke = c.Path"
+          >
+            撤销
+          </button>
+        </div>
+      </section>
       <div class="entries" :inert="saving" :aria-busy="busy">
         <p class="err" v-if="error" role="alert">{{ error }}</p>
         <p v-if="!store.data?.FolderBrowser" class="hint">
@@ -243,53 +259,32 @@ onBeforeUnmount(() => {
         <template v-else>
           <div class="entry" v-for="dir in shown" :key="dir">
             <button
+              type="button"
               class="row"
               :class="{ current: current === dir }"
-              :disabled="
-                shortcuts && !!choices.find((c) => c.Path === dir)?.Problem
-              "
-              @click="shortcuts ? emit('select', dir) : open(dir)"
+              @click="open(dir)"
               :title="dir"
             >
-              <Folder /><span class="title"
-                >{{ basename(dir)
-                }}<small v-if="shortcuts || !path">{{
-                  shortcuts ? dir : dir.split("/")[1]
-                }}</small></span
-              >
-              <template
-                v-for="c in choices.filter((c) => c.Path === dir)"
-                :key="c.Path"
-                ><small v-if="c.Problem" class="err">{{ c.Problem }}</small
-                ><span v-else class="badge">{{
-                  c.Writable ? "读写" : "只读"
-                }}</span></template
-              >
-              <Check v-if="current === dir" /><ChevronRight
-                v-else-if="!shortcuts"
-              />
-            </button>
-            <button
-              class="revoke"
-              v-if="
-                shortcuts && choices.find((c) => c.Path === dir)?.ProjectOnly
-              "
-              :disabled="!secure"
-              title="撤销项目目录授权"
-              @click="revoke = dir"
-            >
-              撤销
+              <Folder /><span class="title">{{ basename(dir) }}</span>
+              <small v-if="!path">{{ dir.split("/")[1] }}</small>
+              <Check v-if="current === dir" /><ChevronRight />
             </button>
           </div>
-          <div class="blank" v-if="!shown.length && !error">
+          <div
+            class="blank"
+            v-if="
+              !shown.length &&
+              !error &&
+              store.data?.FolderBrowser &&
+              !(search && shortcuts.length)
+            "
+          >
             <FolderOpen />{{
               search
                 ? "没有匹配的文件夹"
-                : shortcuts
-                  ? "暂无授权目录"
-                  : path
-                    ? "没有子文件夹"
-                    : "未找到可浏览的共享文件夹"
+                : path
+                  ? "没有子文件夹"
+                  : "未找到可浏览的共享文件夹"
             }}
           </div>
           <div class="pager" v-if="path && (page || result?.More)">
@@ -308,7 +303,7 @@ onBeforeUnmount(() => {
       <div v-if="revoke" class="footnote">
         撤销 {{ revoke }} 的项目授权？已挂载的容器不受影响。
       </div>
-      <div v-else-if="path" class="footnote">
+      <div v-else-if="path" class="footnote" :inert="saving || busy">
         <div class="location">
           <FolderOpen /><b>{{ path }}</b
           ><span v-if="active && !active.Problem" class="badge">{{
@@ -338,10 +333,11 @@ onBeforeUnmount(() => {
                 读写</label
               >
             </div>
-            <small
-              >授权后，所有 NekoPod 管理员都能读取该目录的 Compose
-              主文件并挂载项目数据。{{
-                write ? "读写挂载可修改和删除文件。" : ""
+            <small id="folder-permission"
+              >选择后，所有 NekoPod 管理员均可读取此目录的 Compose 主文件，{{
+                write
+                  ? "并可通过挂载修改或删除目录内的文件。"
+                  : "并以只读方式挂载项目数据。"
               }}</small
             >
           </template>
@@ -353,18 +349,18 @@ onBeforeUnmount(() => {
           确认撤销
         </button>
         <button
+          type="button"
           class="primary"
-          v-else-if="!shortcuts"
-          :disabled="
-            busy ||
-            saving ||
-            !!error ||
-            !!active?.Problem ||
-            (!active && (!secure || !result?.CanGrant))
+          v-else-if="store.data?.FolderBrowser"
+          :disabled="!canSelect"
+          :aria-describedby="
+            !active && secure && result?.CanGrant
+              ? 'folder-permission'
+              : undefined
           "
           @click="active ? emit('select', path) : authorize()"
         >
-          {{ active || !result?.CanGrant ? "选择此目录" : "授权并选择" }}
+          选择此目录
         </button>
       </footer>
     </dialog>
@@ -391,7 +387,6 @@ dialog::backdrop {
 }
 header,
 footer,
-.tools-row,
 .crumbs,
 .trail,
 .row,
@@ -406,7 +401,6 @@ footer,
 }
 header,
 footer,
-.tools-row,
 .crumbs,
 .footnote {
   padding: 12px 18px;
@@ -426,22 +420,38 @@ button {
 }
 header button,
 .crumbs button,
-.tab,
 .row,
 .revoke {
   padding: 6px 9px;
   background: transparent;
   border-color: transparent;
 }
-.tab[aria-pressed="true"],
 .row.current {
   background: var(--tint);
   color: var(--blue);
   font-weight: 600;
 }
-.tools-row {
-  flex-wrap: wrap;
-  gap: 4px;
+.shortcuts {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  max-height: min(136px, 24dvh);
+  overflow: auto;
+  flex: none;
+}
+.shortcuts h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin: 4px 10px;
+}
+.shortcuts .row {
+  padding: 6px 10px;
+}
+.shortcuts .title {
+  font-size: 13px;
+}
+.shortcuts .entry + .entry {
+  border: 0;
 }
 .find {
   background: var(--bg);
@@ -449,7 +459,7 @@ header button,
   border-radius: 8px;
   padding: 0 9px;
   color: var(--muted);
-  width: 172px;
+  width: min(155px, 34vw);
   max-width: 100%;
 }
 .find:focus-within {
@@ -467,7 +477,7 @@ header button,
 .crumbs {
   padding-block: 6px;
   background: var(--nav);
-  border-block: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .trail {
   min-width: 0;
@@ -518,9 +528,6 @@ header button,
 .title {
   font-size: 14px;
 }
-.title small {
-  display: block;
-}
 .badge {
   color: var(--blue);
   background: var(--tint);
@@ -566,7 +573,11 @@ header button,
 }
 .permissions {
   gap: 18px;
-  margin-top: 10px;
+  margin-top: 8px;
+}
+.permissions input {
+  margin: 0;
+  accent-color: var(--blue);
 }
 .permissions label {
   display: flex;

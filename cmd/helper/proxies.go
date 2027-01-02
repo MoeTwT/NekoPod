@@ -49,7 +49,10 @@ func pull(ctx context.Context, run func(context.Context, engine.Request) (any, e
 	if e != nil {
 		return nil, e
 	}
-	for _, a := range attempts {
+	for i, a := range attempts {
+		if i > 0 {
+			step(ctx, "切换备用代理")
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -64,6 +67,13 @@ func pull(ctx context.Context, run func(context.Context, engine.Request) (any, e
 		}
 		if e == nil {
 			return v, nil
+		}
+		if errors.Is(e, engine.ErrRegistryAuth) {
+			return nil, engine.ErrRegistryAuth
+		}
+		switch e.Error() {
+		case "manifest unknown", "no image found in manifest list", "no space left on device", "toomanyrequests":
+			return nil, e
 		}
 		if a.Address == "" || errors.Is(e, engine.ErrInvalid) || errors.Is(e, engine.ErrAuthFile) {
 			return nil, e

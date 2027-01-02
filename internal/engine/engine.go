@@ -284,12 +284,18 @@ func run(ctx context.Context, extra []string, files []*os.File, args ...string) 
 	errout := &limitBuffer{Max: 8192}
 	cmd.Stdout = out
 	cmd.Stderr = errout
-	e := cmd.Run()
+	var e error
+	report, _ := ctx.Value(progressKey{}).(func(TransferProgress))
+	if report != nil && len(args) > 0 && (args[0] == "pull" || args[0] == "push") {
+		e = runProgress(cmd, report)
+	} else {
+		e = cmd.Run()
+	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if e != nil {
-		if len(extra) > 0 {
+		if _, safe := e.(transferError); len(extra) > 0 && !safe {
 			return "", errors.New("proxy request failed; check the proxy and registry")
 		}
 		if msg := strings.TrimSpace(errout.String()); msg != "" {
@@ -339,6 +345,7 @@ type Snapshot struct {
 	ShareMounts      bool
 	ProxyProfiles    bool
 	Limits           Limits
+	ImagePorts       bool
 	Compose          bool
 	PodCreation      bool
 	PodMembers       bool
@@ -407,6 +414,7 @@ func uniqueImages(rows []Image) []Image {
 }
 func Status(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
+	s.ImagePorts = true
 	s.Compose = true
 	s.Rebuild = true
 	s.RegistrySearch = true

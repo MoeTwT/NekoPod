@@ -32,6 +32,23 @@ export type Row = {
     protocol?: string;
   }[];
 };
+const stateLabels: Record<string, string> = {
+  running: "运行中",
+  paused: "已暂停",
+  exited: "已停止",
+  stopped: "已停止",
+  created: "未启动",
+  configured: "未启动",
+  stopping: "正在停止",
+  removing: "正在删除",
+  restarting: "正在重启",
+  unknown: "未知",
+};
+export function containerState(state?: string) {
+  return state && Object.hasOwn(stateLabels, state)
+    ? stateLabels[state]
+    : "未知";
+}
 export type Page = "Containers" | "Images" | "Volumes" | "Networks" | "Pods";
 type Snapshot = Record<Page, Row[]> & {
   Compose?: boolean;
@@ -45,6 +62,7 @@ type Snapshot = Record<Page, Row[]> & {
   RuntimeProxy?: boolean;
   TransparentProxy?: boolean;
   ContainerDetails?: boolean;
+  ImagePorts?: boolean;
   ProjectDirectory?: boolean;
   FolderBrowser?: boolean;
   ShareMounts?: boolean;
@@ -106,8 +124,15 @@ export const useEngine = defineStore("engine", () => {
     loading = ref(false),
     updated = ref("");
   let lastFull = 0;
+  let active: Promise<void> | undefined;
+  function request(light: boolean) {
+    if (!active)
+      active = update(light).finally(() => {
+        active = undefined;
+      });
+    return active;
+  }
   async function update(light: boolean) {
-    if (loading.value) return;
     loading.value = true;
     try {
       if (light && data.value?.Limits && performance.now() - lastFull < 14500) {
@@ -130,7 +155,12 @@ export const useEngine = defineStore("engine", () => {
     error,
     loading,
     updated,
-    refresh: () => update(false),
-    poll: () => update(true),
+    // After a mutation, an in-flight activity sample cannot replace the full
+    // snapshot. Coalesce concurrent refresh requests after that sample finishes.
+    refresh: async () => {
+      if (active) await active;
+      return request(false);
+    },
+    poll: () => request(true),
   };
 });

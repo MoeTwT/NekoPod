@@ -1198,3 +1198,73 @@ pre {
     padding: 5px 8px;
   }
 }
+
+/* Keep the workload identity and the published endpoint readable side by side. */
+.resource-table .resource-name .image-name {
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: 12px;
+}
+.resource-table .ops .use-image {
+  color: var(--blue);
+  font-size: 13px;
+  gap: 4px;
+  background: var(--tint);
+  padding: 5px 9px;
+}
+.resource-table .ops .use-image:hover {
+  border-color: var(--blue);
+}
+@media (min-width: 731px) {
+  .resource-table.container-table th:nth-child(3) {
+    width: 90px;
+  }
+  .resource-table.container-table th:nth-child(2) {
+    width: 31%;
+  }
+  .resource-table.image-table th:nth-child(2),
+  .resource-table.image-table th:nth-child(3) {
+    width: 15%;
+  }
+  .resource-table.image-table th:last-child {
+    width: 200px;
+  }
+}
+.resource-form .basics {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+  align-items: center;
+}
+.resource-form .port-settings {
+  background: var(--nav);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin: 0 0 13px;
+}
+.port-settings .check {
+  font-size: 13px;
+  margin: 0;
+}
+.port-settings small,
+.port-settings .notice {
+  display: block;
+  margin: 5px 0 0;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.port-settings .notice {
+  background: none;
+  padding: 0;
+}
+@media (max-width: 500px) {
+  .resource-form .basics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .resource-form .port-settings .pair.port-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}

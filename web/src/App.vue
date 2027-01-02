@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PublishedPorts from "./PublishedPorts.vue";
+import ImagePorts from "./ImagePorts.vue";
 import {
   defineAsyncComponent,
   computed,
@@ -45,6 +47,7 @@ import {
 } from "@lucide/vue";
 import {
   useEngine,
+  containerState,
   call,
   type Page,
   type Row,
@@ -60,7 +63,7 @@ import Registry from "./Registry.vue";
 import RegistryAccounts from "./RegistryAccounts.vue";
 
 import ImagePush from "./ImagePush.vue";
-import ImageTransfer from "./ImageTransfer.vue";
+import ImageTransfer, { type Transfer } from "./ImageTransfer.vue";
 import Grants from "./Grants.vue";
 const Projects = defineAsyncComponent(() => import("./Projects.vue"));
 const proxyOpen = ref(false),
@@ -96,12 +99,7 @@ const podStates: Record<string, string> = {
   Created: "已创建",
   Paused: "已暂停",
 };
-const states = [
-  ["", "全部"],
-  ["running", "运行中"],
-  ["exited", "已停止"],
-  ["paused", "已暂停"],
-] as const;
+
 watch(page, () => {
   stateFilter.value = "";
   main.value?.scrollTo(0, 0);
@@ -112,7 +110,10 @@ const showCaps = ref(false);
 const pushSource = ref<Row>();
 const catalogProxy = ref("");
 const catalog = ref(false),
-  transferID = ref("");
+  transferID = ref(""),
+  startingTransfer = ref<Transfer>(),
+  transferBusy = ref(false),
+  lastPullRoute = ref("");
 const browsing = computed(
   () => page.value === "Images" && catalog.value && store.data?.RegistrySearch,
 );
@@ -160,8 +161,8 @@ const empty = () => ({
   Shares: [] as ShareMount[],
   Mount: "",
   ReadOnly: false,
-  Port: 0,
-  HostPort: 0,
+  Port: "" as number | "",
+  HostPort: "" as number | "",
   Loopback: true,
   Proxy: "",
   RuntimeProxy: undefined as ProxySettings | undefined,
@@ -169,9 +170,55 @@ const empty = () => ({
   env: "",
 });
 const f = ref(empty());
+// Match Compose's Docker Hub defaults in the confirmation dialog. The helper
+// independently validates the final repository, tag and digest before pulling.
+const pullImage = computed(() => {
+  const value = f.value.Image.trim();
+  if (
+    modal.value !== "pull" ||
+    !value ||
+    /\s|:\/\/|@(?!sha256:[a-f0-9]{64}$)/.test(value) ||
+    /^[a-f0-9]{64}$/.test(value)
+  )
+    return "";
+  const i = value.indexOf("/");
+  const host = value.slice(0, i);
+  const qualified = i > 0 && (host === "localhost" || /[.:A-Z]/.test(host));
+  const domain = qualified && host !== "index.docker.io" ? host : "docker.io";
+  let path = qualified ? value.slice(i + 1) : value;
+  if (
+    !path ||
+    path.endsWith("/") ||
+    path.startsWith("/") ||
+    path.includes("//")
+  )
+    return "";
+  if (domain === "docker.io" && !path.includes("/")) path = "library/" + path;
+  if (!/[:@]/.test(path)) path += ":latest";
+  return domain + "/" + path;
+});
+function retryPull(image: string, id: string) {
+  fromRegistry(image, id === transferID.value ? lastPullRoute.value : "");
+}
+function transferStarted(id: string) {
+  transferID.value = id;
+  main.value?.scrollTo(0, 0);
+}
 const title = computed(() => tabs.find((t) => t[0] === page.value)?.[1]);
 const info = computed(() => store.data?.Info);
 const containers = computed(() => store.data?.Containers || []);
+const hasPaused = computed(() =>
+  containers.value.some((c) => c.State === "paused"),
+);
+const states = computed(() => [
+  ["", "全部"],
+  ["running", "运行中"],
+  ["stopped", "已停止"],
+  ...(hasPaused.value ? [["paused", "已暂停"]] : []),
+]);
+watch(hasPaused, (present) => {
+  if (!present && stateFilter.value === "paused") stateFilter.value = "";
+});
 const active = computed(
   () => containers.value.filter((c) => c.State === "running").length,
 );
@@ -189,7 +236,7 @@ const emptyHint = computed(
       overview: "拉取镜像后，即可创建第一个容器。",
       Containers: "拉取镜像后，即可创建第一个容器。",
       Pods: "创建 Pod，让多个容器共享网络和端口。",
-      Images: "在镜像仓库中搜索，或按完整镜像地址拉取。",
+      Images: "搜索镜像仓库，或按镜像名拉取。",
       Networks: "为需要互相访问的容器创建独立网络。",
       Volumes: "将需要持久保存的数据挂载到存储卷。",
       projects: "",
@@ -212,7 +259,9 @@ function clearFilters() {
 const rows = computed(() =>
   resourceRows.value.filter(
     (r) =>
-      (!stateFilter.value || r.State === stateFilter.value) &&
+      (!stateFilter.value ||
+        r.State === stateFilter.value ||
+        (stateFilter.value === "stopped" && r.State === "exited")) &&
       [
         name(r),
         r.Id,
@@ -328,6 +377,14 @@ const keepCommand = ref(true),
 const rebuild = computed(() => modal.value === "rebuild");
 const creating = computed(() => rebuild.value || modal.value === "create");
 const article = ref<HTMLElement>();
+const issueBlock = ref<HTMLElement>();
+watch(
+  issue,
+  (message) => {
+    if (message) issueBlock.value?.scrollIntoView({ block: "nearest" });
+  },
+  { flush: "post" },
+);
 function back() {
   preview.value = undefined;
   confirmation.value = "";
@@ -349,7 +406,7 @@ async function open(a: string, r?: Row) {
     if (page.value === "Pods") f.value.Pod = r.Id;
     else f.value.Image = r.Id;
   }
-  caption.value = r ? name(r) : "";
+  caption.value = r && a !== "create" ? name(r) : "";
   modal.value = a;
   output.value = "";
   issue.value = "";
@@ -388,6 +445,11 @@ async function submit() {
   issue.value = "";
   try {
     const { args, env, Pod, ...body } = f.value;
+    if (modal.value === "pull") {
+      if (!pullImage.value)
+        throw Error("请填写镜像名，例如 nginx:alpine 或 team/app:latest");
+      body.Image = pullImage.value;
+    }
     const { CPUMilli, PidsLimit, CPUSet, Shares, ...common } = body;
     const spec = {
       ...common,
@@ -447,7 +509,14 @@ async function submit() {
           Image: spec.Image,
           Proxy: spec.Proxy,
         });
-        transferID.value = transfer.ID;
+        // Retain only a named routing choice, never a temporary proxy URL.
+        lastPullRoute.value =
+          !spec.Proxy || spec.Proxy.startsWith("@") ? spec.Proxy : "@";
+        // Render the accepted task immediately, even if its first poll is slow.
+        startingTransfer.value = transfer;
+        transferStarted(transfer.ID);
+        await nextTick();
+        startingTransfer.value = undefined;
         query.value = "";
         modal.value = "";
         f.value = empty();
@@ -473,6 +542,11 @@ async function submit() {
       () => (toast.value = ""),
       res?.Backup ? 10000 : 3500,
     );
+    if (modal.value === "create" && page.value === "Images") {
+      page.value = "Containers";
+      catalog.value = false;
+      clearFilters();
+    }
     modal.value = "";
     preview.value = undefined;
     original.value = undefined;
@@ -585,7 +659,12 @@ async function submit() {
         <ProxyButton
           v-if="page === 'Images' && !browsing && store.data?.ProxyProfiles"
           @visible="proxyOpen = $event"
-        /><button v-if="store.data && add" class="primary" @click="open(add)">
+        /><button
+          v-if="store.data && add"
+          class="primary"
+          :disabled="add === 'pull' && transferBusy"
+          @click="open(add)"
+        >
           <component :is="add === 'pull' ? ArrowDownToLine : Plus" />{{
             label[add]
           }}
@@ -602,12 +681,16 @@ async function submit() {
         v-if="pushSource"
         :source="pushSource"
         @close="pushSource = undefined"
-        @started="transferID = $event"
+        @started="transferStarted"
       />
       <ImageTransfer
         v-if="page === 'Images' && store.data?.RegistrySearch"
         :key="transferID"
+        :initial="startingTransfer"
         @local="localImages"
+        @busy="transferBusy = $event"
+        @retry="retryPull"
+        @create="open('create', $event)"
       />
       <Registry
         ref="browser"
@@ -794,6 +877,7 @@ async function submit() {
           >推送镜像需本机服务 0.6.7 或更高版本。</small
         >
         <section
+          v-if="page !== 'Images' || !transferBusy || resourceRows.length"
           class="resource-panel"
           :aria-label="isContainer ? '容器列表' : title"
         >
@@ -847,15 +931,21 @@ async function submit() {
               </button>
             </div>
           </div>
-          <div class="table resource-table">
+          <div
+            class="table resource-table"
+            :class="{
+              'container-table': isContainer,
+              'image-table': page === 'Images',
+            }"
+          >
             <table>
               <thead>
                 <tr>
-                  <th>名称</th>
+                  <th>{{ isContainer ? "容器 / 镜像" : "名称" }}</th>
                   <th>
                     {{
                       isContainer
-                        ? "镜像"
+                        ? "端口映射"
                         : page === "Images"
                           ? "大小"
                           : page === "Pods"
@@ -895,26 +985,33 @@ async function submit() {
                           {{ name(r) }}</button><b v-else :title="name(r)">{{
                           name(r)
                         }}</b
-                        ><small v-if="r.Id">{{ r.Id.slice(0, 12) }}</small
+                        ><small
+                          v-if="isContainer && r.Image"
+                          class="image-name"
+                          :title="r.Image"
+                          >{{ r.Image }}</small
+                        ><small v-else-if="r.Id" :title="r.Id">{{
+                          r.Id.slice(0, 12)
+                        }}</small
                         ><small v-if="isContainer && r.PodName"
                           >Pod · {{ r.PodName }}</small
                         >
                       </div>
                     </div>
                   </td>
-                  <td :title="r.Image">
+                  <td>
+                    <template v-if="isContainer">
+                      <PublishedPorts v-if="r.Ports?.length" :row="r" />
+                      <small v-else>未发布端口</small>
+                    </template>
                     <span
-                      v-if="page === 'Pods'"
+                      v-else-if="page === 'Pods'"
                       class="status"
                       :class="r.Status?.toLowerCase()"
                       >{{ podStates[r.Status || ""] || r.Status }}</span
                     >
                     <template v-else>{{
-                      isContainer
-                        ? r.Image
-                        : page === "Images"
-                          ? bytes(r.Size)
-                          : r.Driver
+                      page === "Images" ? bytes(r.Size) : r.Driver
                     }}</template>
                   </td>
                   <td>
@@ -923,20 +1020,7 @@ async function submit() {
                         class="status"
                         :class="r.State"
                         :title="r.Status"
-                        >{{
-                          r.State === "running"
-                            ? "运行中"
-                            : r.State === "exited"
-                              ? "已停止"
-                              : r.State === "paused"
-                                ? "已暂停"
-                                : r.State
-                        }}</span
-                      ><small
-                        v-for="p in r.Ports"
-                        :key="p.host_port + '/' + p.protocol"
-                        >{{ p.host_ip || "0.0.0.0" }}:{{ p.host_port }} →
-                        {{ p.container_port }}/{{ p.protocol || "tcp" }}</small
+                        >{{ containerState(r.State) }}</span
                       ></template
                     ><button
                       v-else-if="
@@ -999,7 +1083,7 @@ async function submit() {
                           <Square /></button
                         ><button
                           v-else
-                          title="启动或恢复"
+                          :title="r.State === 'paused' ? '恢复运行' : '启动'"
                           @click="
                             open(r.State === 'paused' ? 'unpause' : 'start', r)
                           "
@@ -1045,8 +1129,12 @@ async function submit() {
                           @click="pushSource = r"
                         >
                           <ArrowUpFromLine /></button
-                        ><button title="创建容器" @click="open('create', r)">
-                          <Plus /></button
+                        ><button
+                          class="use-image"
+                          title="创建容器"
+                          @click="open('create', r)"
+                        >
+                          <Plus />创建容器</button
                         ><button
                           v-if="!r.Containers"
                           title="删除镜像"
@@ -1231,101 +1319,150 @@ async function submit() {
           </template>
           <template v-else-if="modal === 'pull'"
             ><label
-              >完整镜像地址<input
+              >镜像地址<input
+                aria-label="完整镜像地址"
                 required
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="256"
                 v-model.trim="f.Image"
-                placeholder="docker.io/library/nginx:alpine"
+                @input="issue = ''"
+                placeholder="nginx:alpine 或 team/app:latest"
             /></label>
+            <div
+              class="pull-preview"
+              v-if="pullImage && pullImage !== f.Image"
+              aria-live="polite"
+            >
+              <ArrowDownToLine /><code>{{ pullImage }}</code>
+            </div>
             <RegistryAccounts
               v-if="store.data?.RegistryAuth"
-              :image="f.Image"
+              :image="pullImage"
               @changed="browser?.updateHosts($event)"
               :proxy="f.Proxy"
               @connection="f.Proxy = $event" />
             <PullConnection v-model="f.Proxy"
           /></template>
-          <template v-else-if="mode"
-            ><label
-              >名称<input
-                v-model.trim="f.Target"
-                :readonly="rebuild"
-                required
-                pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,95}"
-            /></label>
-            <label v-if="modal === 'network-create'"
-              >IPv4 私有子网（/24）<input
-                required
-                v-model.trim="f.Network"
-                placeholder="10.210.32.0/24"
-            /></label>
-            <template v-if="creating">
+          <template v-else-if="mode">
+            <div :class="{ basics: creating }">
               <label
-                >镜像<select required v-model="f.Image">
-                  <option value="" disabled>请选择本地镜像</option>
-                  <option
-                    v-for="r in store.data?.Images"
-                    :key="r.Id"
-                    :value="r.Id"
-                  >
-                    {{ name(r) }}
-                  </option>
-                </select></label
+                >名称<input
+                  v-model.trim="f.Target"
+                  :readonly="rebuild"
+                  required
+                  pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,95}"
+              /></label>
+              <label v-if="modal === 'network-create'"
+                >IPv4 私有子网（/24）<input
+                  required
+                  v-model.trim="f.Network"
+                  placeholder="10.210.32.0/24"
+              /></label>
+              <template v-if="creating">
+                <label
+                  >镜像<select required v-model="f.Image">
+                    <option value="" disabled>请选择本地镜像</option>
+                    <option
+                      v-for="r in store.data?.Images"
+                      :key="r.Id"
+                      :value="r.Id"
+                    >
+                      {{ name(r) }}
+                    </option>
+                  </select></label
+                ></template
               >
-              <label v-if="store.data?.Pods?.some((p) => p.Managed)"
-                >所属 Pod<select v-model="f.Pod" :disabled="rebuild">
-                  <option value="">独立容器</option>
-                  <option
-                    v-for="p in store.data?.Pods?.filter((p) => p.Managed)"
-                    :key="p.Id"
-                    :value="p.Id"
-                  >
-                    {{ p.Name }}
-                  </option>
-                </select></label
-              >
-              <small v-if="f.Pod">网络和端口由 Pod 统一管理。</small>
-            </template>
-            <template v-if="modal === 'pod-create' || (creating && !f.Pod)">
-              <small v-if="modal === 'pod-create'"
-                >成员共享网络和端口，删除 Pod 前需先移除成员。</small
-              >
-              <label
-                >网络<select v-model="f.Network">
-                  <option value="none">无网络</option>
-                  <option
-                    v-for="r in store.data?.Networks"
-                    :key="r.Name"
-                    :value="r.Name"
-                  >
-                    {{ r.Name }}
-                  </option>
-                </select></label
-              >
-              <template v-if="f.Network !== 'none'"
-                ><div class="pair">
-                  <label
-                    >NAS 端口<input
-                      type="number"
-                      v-model.number="f.HostPort"
-                      min="0"
-                      max="65535" /></label
-                  ><label
-                    >容器端口<input
-                      type="number"
-                      v-model.number="f.Port"
-                      min="0"
-                      max="65535"
-                  /></label>
-                </div>
-                <label class="check"
-                  ><input type="checkbox" v-model="f.Loopback" />仅允许 NAS
-                  本机访问</label
+            </div>
+            <div
+              :class="{
+                basics: creating && store.data?.Pods?.some((p) => p.Managed),
+              }"
+            >
+              <template v-if="creating">
+                <label v-if="store.data?.Pods?.some((p) => p.Managed)"
+                  >所属 Pod<select v-model="f.Pod" :disabled="rebuild">
+                    <option value="">独立容器</option>
+                    <option
+                      v-for="p in store.data?.Pods?.filter((p) => p.Managed)"
+                      :key="p.Id"
+                      :value="p.Id"
+                    >
+                      {{ p.Name }}
+                    </option>
+                  </select></label
                 >
-                <p v-if="!f.Loopback && f.HostPort" class="notice">
-                  将监听 NAS 所有 IPv4 地址。
-                </p></template
+                <small v-if="f.Pod">网络和端口由 Pod 统一管理。</small>
+              </template>
+              <template v-if="modal === 'pod-create' || (creating && !f.Pod)">
+                <small v-if="modal === 'pod-create'"
+                  >成员共享网络和端口，删除 Pod 前需先移除成员。</small
+                >
+                <label
+                  >网络<select v-model="f.Network">
+                    <option value="none">无网络</option>
+                    <option
+                      v-for="r in store.data?.Networks"
+                      :key="r.Name"
+                      :value="r.Name"
+                    >
+                      {{ r.Name }}
+                    </option>
+                  </select></label
+                >
+              </template>
+            </div>
+            <div
+              v-if="
+                (modal === 'pod-create' || (creating && !f.Pod)) &&
+                f.Network !== 'none'
+              "
+              class="port-settings"
+            >
+              <ImagePorts
+                v-if="modal === 'create' && store.data?.ImagePorts && f.Image"
+                :image="f.Image"
+                v-model:host-port="f.HostPort"
+                v-model:port="f.Port"
+              />
+              <div class="pair port-pair">
+                <label
+                  >NAS 端口<input
+                    type="number"
+                    v-model.number="f.HostPort"
+                    placeholder="1024–65535"
+                    :required="!!f.Port"
+                    :min="f.HostPort || f.Port ? 1024 : 0"
+                    max="65535" /></label
+                ><label
+                  >容器端口<input
+                    type="number"
+                    v-model.number="f.Port"
+                    placeholder="1–65535"
+                    :required="!!f.HostPort"
+                    :min="f.HostPort || f.Port ? 1 : 0"
+                    max="65535"
+                /></label>
+              </div>
+              <label class="check"
+                ><input type="checkbox" v-model="f.Loopback" />仅允许 NAS
+                本机访问</label
               >
-            </template>
+              <small v-if="!f.HostPort && !f.Port"
+                >未发布端口，电脑无法直连。</small
+              >
+              <small v-else-if="!f.HostPort || !f.Port"
+                >请同时填写 NAS 端口（1024–65535）和容器端口（1–65535）。</small
+              >
+              <small v-else-if="f.Loopback"
+                >电脑无法直连。取消勾选后，可通过 NAS 的 IP 和端口
+                {{ f.HostPort }} 访问。</small
+              >
+              <p v-else class="notice">
+                将在所有 IPv4 地址监听端口 {{ f.HostPort }}，请检查防火墙。
+              </p>
+            </div>
             <template v-if="creating">
               <RuntimeProxy
                 v-if="store.data?.RuntimeProxy"
@@ -1434,7 +1571,9 @@ async function submit() {
             required
             placeholder="存储卷名称"
           />
-          <div class="error" role="alert" v-if="issue">{{ issue }}</div>
+          <div ref="issueBlock" class="error" role="alert" v-if="issue">
+            {{ issue }}
+          </div>
         </article>
         <footer>
           <button
@@ -1456,6 +1595,7 @@ async function submit() {
             }"
             :disabled="
               pending ||
+              (modal === 'pull' && transferBusy) ||
               (!!preview && confirmation !== f.Target) ||
               (modal === 'volume-rm' && f.Target !== target)
             "
@@ -1476,6 +1616,21 @@ async function submit() {
   </div>
 </template>
 <style scoped>
+.pull-preview {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: -5px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.pull-preview svg {
+  color: var(--blue);
+  width: 14px;
+  height: 14px;
+}
 button.text-link {
   color: var(--blue);
   padding: 0;

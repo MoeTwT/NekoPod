@@ -9,12 +9,15 @@ import (
 
 	"github.com/MoeTwT/NekoPod/internal/engine"
 	"github.com/MoeTwT/NekoPod/internal/proxy"
+	"github.com/distribution/reference"
 )
 
 // The engine already serializes writes. Only the latest image transfer is
 // retained, separately from Compose jobs. No proxy or stderr is exposed.
 type imageTransfer struct {
 	ID, Image, Error string
+	ImageID          string        `json:",omitempty"`
+	Progress         *taskProgress `json:",omitempty"`
 	Push             bool
 	Digest           string `json:",omitempty"`
 	Done, Canceled   bool
@@ -59,9 +62,23 @@ func (t *transferTracker) shutdown() {
 	}
 }
 
+func normalizePull(image string) (string, error) {
+	image = strings.TrimSpace(image)
+	if len(image) <= 256 {
+		if ref, err := reference.ParseNormalizedNamed(image); err == nil {
+			full := reference.TagNameOnly(ref).String()
+			if _, err = (engine.Request{Action: "pull", Image: full}).Args(); err == nil {
+				return full, nil
+			}
+		}
+	}
+	return "", errors.New("镜像地址无效，例如 nginx:alpine 或 deluan/navidrome:latest")
+}
+
 func (t *transferTracker) start(l *lane, policy proxy.Policy, image, choice string, run func(context.Context, engine.Request) (any, error)) (imageTransfer, error) {
-	if _, e := (engine.Request{Action: "pull", Image: image}).Args(); e != nil {
-		return imageTransfer{}, errors.New("请填写包含仓库域名的完整镜像地址")
+	image, err := normalizePull(image)
+	if err != nil {
+		return imageTransfer{}, err
 	}
 	if _, e := policy.Route(choice, image, ""); e != nil {
 		return imageTransfer{}, e
@@ -70,8 +87,9 @@ func (t *transferTracker) start(l *lane, policy proxy.Policy, image, choice stri
 		return imageTransfer{}, errors.New("当前引擎有任务正在执行，请稍后重试")
 	}
 	return t.launch(l, imageTransfer{Image: image}, func(ctx context.Context) (string, error) {
-		_, e := pull(ctx, run, policy, image, choice, "")
-		return "", e
+		v, e := pull(ctx, run, policy, image, choice, "")
+		id, _ := v.(string)
+		return strings.TrimPrefix(id, "sha256:"), e
 	}), nil
 }
 
@@ -79,6 +97,7 @@ func (t *transferTracker) start(l *lane, policy proxy.Policy, image, choice stri
 func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Context) (string, error)) imageTransfer {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	j.ID = token()
+	j.Progress = newTaskProgress("准备连接仓库")
 	done := make(chan struct{})
 	t.mu.Lock()
 	t.current, t.cancel, t.done = j, cancel, done
@@ -87,8 +106,12 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 		defer close(done)
 		defer l.write.Unlock()
 		defer cancel()
-		digest, e := work(ctx)
-		job.Digest = digest
+		digest, e := work(job.Progress.attach(ctx))
+		if job.Push {
+			job.Digest = digest
+		} else if e == nil && engine.ValidImageID(digest) {
+			job.ImageID = digest
+		}
 		job.Done = true
 		if e != nil {
 			switch {
@@ -116,6 +139,16 @@ func (t *transferTracker) launch(l *lane, j imageTransfer, work func(context.Con
 			default:
 				job.Error = "拉取失败，请检查镜像地址、访问权限、代理或超时设置"
 			}
+		}
+		switch {
+		case job.Canceled:
+			job.Progress.finish("已取消")
+		case job.Error != "":
+			job.Progress.finish("传输失败")
+		case job.Push:
+			job.Progress.finish("推送完成")
+		default:
+			job.Progress.finish("拉取完成")
 		}
 		t.mu.Lock()
 		t.current = job
