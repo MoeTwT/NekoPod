@@ -50,6 +50,14 @@ func DecodeCreate(argv []string) (Request, error) {
 			q.Network = v
 		case "--pod":
 			q.Pod = v
+		case "--label":
+			// Only accept our own block and verify the full regenerated argv below.
+			end := i + 2*len(runtimeKeys)
+			if v != runtimeProxyLabel || end >= len(args) {
+				return Request{}, ErrUnsupported
+			}
+			q.RuntimeProxy = RuntimeProxy{Endpoint: strings.TrimPrefix(args[i+2], "HTTP_PROXY="), NoProxy: strings.TrimPrefix(args[end], "no_proxy=")}
+			i = end
 		case "--env":
 			q.Env = append(q.Env, v)
 		case "--memory":

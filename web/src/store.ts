@@ -1,6 +1,7 @@
 import { packageRequest } from "./session";
 import { defineStore } from "pinia";
 import { ref } from "vue";
+export type ProxySettings = { Endpoint: string; NoProxy: string };
 export type ShareMount = { Source: string; Target: string; Writable: boolean };
 export type Row = {
   Id: string;
@@ -17,7 +18,7 @@ export type Row = {
   Members?: number;
   Size?: number;
   Containers?: number;
-  Subnets?: { Subnet: string }[];
+  Subnets?: { Subnet: string; Gateway?: string }[];
   Networks?: string[];
   Ports?: {
     host_ip: string;
@@ -36,6 +37,7 @@ type Snapshot = Record<Page, Row[]> & {
   PrivateCatalog?: boolean;
   RegistryCA?: boolean;
   RegistryPush?: boolean;
+  RuntimeProxy?: boolean;
   ProjectDirectory?: boolean;
   ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
