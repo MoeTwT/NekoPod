@@ -42,12 +42,17 @@ type record struct {
 	Active, Previous      *release
 }
 type summary struct {
+	Directory                   string `json:",omitempty"`
 	Name, Owner, Revision       string
 	Deployed, Changed, Rollback bool
 }
 
 func (r record) summary() summary {
-	return summary{r.Name, r.Owner, r.Revision, r.Active != nil, r.Active == nil || r.Active.Files != r.Draft, r.Previous != nil}
+	dir := r.Draft.Directory
+	if r.Active != nil {
+		dir = r.Active.Files.Directory
+	}
+	return summary{dir, r.Name, r.Owner, r.Revision, r.Active != nil, r.Active == nil || r.Active.Files != r.Draft, r.Previous != nil}
 }
 func token() string { var b [12]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 func readRecord(path string) (record, error) {
@@ -154,6 +159,12 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 				return nil, err
 			}
 			return registry.Lookup(ctx, policy, q.Proxy, registry.Query{Registry: q.Registry, Term: q.Target, Page: q.Page, Tags: q.Action == "registry-tags"})
+		case "container-details":
+			c, e := inspectContainer(ctx, q.Target)
+			if e != nil {
+				return nil, e
+			}
+			return c.details(), nil
 		case "share-list":
 			return shares.list()
 		case "activity":
@@ -185,6 +196,8 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 	}
 	dir := filepath.Join("data", "projects")
 	switch q.Action {
+	case "project-import":
+		return shares.readCompose(q.Files.Directory, q.Target)
 	case "project-job":
 		return l.find(q.Job)
 	case "project-list":

@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/MoeTwT/NekoPod/internal/tcpproxy"
 )
 
 const Socket = "/run/nekopod/control.sock"
@@ -259,6 +261,22 @@ func Run(ctx context.Context, extra []string, args ...string) (string, error) {
 	return run(ctx, extra, nil, args...)
 }
 func run(ctx context.Context, extra []string, files []*os.File, args ...string) (string, error) {
+	if len(args) >= 2 && (args[0] == "start" || args[0] == "restart") && !tcpproxy.Installed() {
+		// A damaged installation must not silently start a proxied workload
+		// directly. Unannotated containers can still be recovered independently.
+		var annotations map[string]string
+		raw, err := Run(ctx, nil, "container", "inspect", "--format", "{{json .Config.Annotations}}", args[1])
+		if err != nil || json.Unmarshal([]byte(raw), &annotations) != nil || annotations[tcpproxy.Annotation] != "" {
+			return "", errors.New("无法确认透明代理启动配置，请重启 NekoPod 管理服务")
+		}
+	}
+	if len(args) > 0 && (args[0] == "create" || args[0] == "run") {
+		for i, arg := range args {
+			if i > 0 && args[i-1] == "--annotation" && strings.HasPrefix(arg, tcpproxy.Annotation+"=") && !tcpproxy.Installed() {
+				return "", errors.New("本机管理服务未配置透明代理")
+			}
+		}
+	}
 	cmd := exec.CommandContext(ctx, "./nekopod", args...)
 	cmd.ExtraFiles = files
 	cmd.Env = append([]string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}, extra...)
@@ -283,11 +301,11 @@ func run(ctx context.Context, extra []string, files []*os.File, args ...string) 
 }
 
 type Container struct {
-	Owner, Service                    string
-	Id, Image, State, Status, PodName string
-	IsInfra                           bool
-	Names, Networks                   []string
-	Ports                             []struct {
+	Owner, Service                             string
+	Id, Image, ImageID, State, Status, PodName string
+	IsInfra                                    bool
+	Names, Networks                            []string
+	Ports                                      []struct {
 		HostIP        string `json:"host_ip"`
 		HostPort      int    `json:"host_port"`
 		ContainerPort int    `json:"container_port"`
@@ -307,6 +325,8 @@ type Network struct {
 }
 
 type Snapshot struct {
+	ContainerDetails bool
+	TransparentProxy bool
 	RuntimeProxy     bool
 	RegistryAuth     bool
 	PrivateCatalog   bool
@@ -394,6 +414,8 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.RegistryCA = true
 	s.RegistryPush = true
 	s.RuntimeProxy = true
+	s.ContainerDetails = true
+	s.TransparentProxy = tcpproxy.Installed()
 	s.ProjectDirectory = true
 	s.ShareMounts = true
 	s.ProxyProfiles = true

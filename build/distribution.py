@@ -142,7 +142,7 @@ def main():
     dest = DIST / "release"
     dest.mkdir(exist_ok=True)
     require(not any(dest.iterdir()), "release directory must be empty")
-    for asset in [f"NekoPod-{version}-x86_64.spk", "NekoPod-x86_64.spk",
+    for asset in [f"NekoPod-{version}-x86_64.spk",
                   "NekoPod-engine.tar.gz", "MCP-SHA256SUMS",
                   "nekopod-mcp-windows-amd64.zip",
                   *(f"nekopod-mcp-{os}-{arch}.tar.gz" for os in ["darwin", "linux"]
@@ -150,8 +150,6 @@ def main():
         path = DIST / asset
         require(path.is_file() and not path.is_symlink() and path.stat().st_size, asset)
         shutil.copyfile(path, dest / asset)
-    require(digest(dest / f"NekoPod-{version}-x86_64.spk") == digest(dest / "NekoPod-x86_64.spk"),
-            "SPK alias mismatch")
     subprocess.run(["sha256sum", "-c", "MCP-SHA256SUMS"], cwd=dest, check=True)
     bundle(dest, version)
     sums = [digest(path) + "  " + path.name for path in sorted(dest.iterdir())]

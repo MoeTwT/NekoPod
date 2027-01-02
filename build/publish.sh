@@ -18,8 +18,9 @@ trap 'rm -rf "$work"' EXIT
     cd "$assets"
     sha256sum --strict -c SHA256SUMS
     sha256sum --strict -c MCP-SHA256SUMS
-    cmp "NekoPod-$version-x86_64.spk" NekoPod-x86_64.spk
-    test "$(wc -l < SHA256SUMS)" = 12
+    packages=(*.spk)
+    [[ ${#packages[@]} == 1 && "${packages[0]}" == "NekoPod-$version-x86_64.spk" ]]
+    test "$(wc -l < SHA256SUMS)" = 11
     { echo SHA256SUMS; cut -c67- SHA256SUMS; } | sort > "$work/expected"
     find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort > "$work/actual"
     diff -u "$work/expected" "$work/actual"
@@ -28,7 +29,7 @@ prefix="https://github.com/$GITHUB_REPOSITORY/blob/$TAG"
 {
     echo "适用于 DSM 7.3 x86_64 的原生 Podman 开发预览，建议仅用于隔离测试。"
     echo
-    echo "下载 [NekoPod-$version-x86_64.spk](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/NekoPod-$version-x86_64.spk)，对照 SHA256SUMS 校验。固定名称 SPK 内容相同。"
+    echo "下载 [NekoPod-$version-x86_64.spk](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/NekoPod-$version-x86_64.spk)，对照 SHA256SUMS 校验。"
     echo
     echo "首次安装及升级前请阅读[安装说明]($prefix/docs/INSTALL.md)。升级 SPK 不会替换独立的本机管理服务。请先备份，缺少 seccomp 的设备仅运行可信镜像。"
     echo
@@ -60,4 +61,4 @@ diff -qr "$assets" "$work/remote"
 verify_tag
 gh release edit "$TAG" --draft=false --prerelease --latest=false
 gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets > "$work/result"
-jq -e --arg tag "$TAG" '.tagName==$tag and .isPrerelease and (.isDraft|not) and (.assets|length)==13' "$work/result"
+jq -e --arg tag "$TAG" '.tagName==$tag and .isPrerelease and (.isDraft|not) and (.assets|length)==12' "$work/result"

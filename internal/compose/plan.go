@@ -306,7 +306,7 @@ func serviceProxy(value any) (engine.RuntimeProxy, error) {
 		return p, nil
 	}
 	m, ok := value.(map[string]any)
-	invalid := errors.New("x-nekopod-proxy 应为 false 或含 url 和可选 no_proxy 的映射")
+	invalid := errors.New("x-nekopod-proxy 应为 false 或含 url 和可选 no_proxy、mode 的映射")
 	if !ok {
 		return p, invalid
 	}
@@ -318,6 +318,11 @@ func serviceProxy(value any) (engine.RuntimeProxy, error) {
 		switch k {
 		case "url":
 			p.Endpoint = s
+		case "mode":
+			if s != "transparent" && s != "env" {
+				return p, invalid
+			}
+			p.Transparent = s == "transparent"
 		case "no_proxy":
 			p.NoProxy = s
 		default:

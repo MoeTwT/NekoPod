@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/MoeTwT/NekoPod/internal/compose"
@@ -156,5 +157,69 @@ func TestProjectDirectory(t *testing.T) {
 	must(e)
 	if string(raw) == f.YAML {
 		t.Fatal("overwritten")
+	}
+}
+
+func TestPinnedProjectOwner(t *testing.T) {
+	g := grant{Path: "/volume1/Project", ProjectOwnerUID: 12345}
+	admin := func(id uint32) bool { return id == 12345 }
+	if !trustedProjectOwner(g.Path, 12345, g, admin) ||
+		trustedProjectOwner(g.Path, 12345, g, func(uint32) bool { return false }) ||
+		trustedProjectOwner(g.Path+"/child", 12345, g, admin) ||
+		trustedProjectOwner(g.Path, 12345, grant{Path: g.Path}, admin) ||
+		trustedProjectOwner(g.Path, 23456, g, func(uint32) bool { return true }) {
+		t.Fatal("incorrect project owner binding")
+	}
+}
+
+func TestImportCompose(t *testing.T) {
+	root := t.TempDir()
+	p := sharePolicy{root: root, file: root + "/policy", mounts: root + "/mounts", uid: uint32(os.Getuid())}
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	const dir = "/volume1/Player"
+	const yaml = "services: {app: {image: busybox}}"
+	must(os.MkdirAll(root+dir, 0755))
+	must(os.WriteFile(p.mounts, []byte("1 2 3:4 / /volume1 rw - btrfs none rw\n"), 0600))
+	must(os.WriteFile(p.file, []byte(`[{"Path":"/volume1/Player"}]`), 0600))
+	path := root + dir + "/compose.yaml"
+	must(os.WriteFile(path, []byte(yaml), 0600))
+	list, e := p.list()
+	if e != nil || len(list) != 1 || strings.Join(list[0].ComposeFiles, ",") != "compose.yaml" {
+		t.Fatal(list, e)
+	}
+	if body, e := p.readCompose(dir, "compose.yaml"); e != nil || body != yaml {
+		t.Fatal(e)
+	}
+	for _, name := range []string{".env", "../compose.yaml", "other.yaml"} {
+		if _, e := p.readCompose(dir, name); e == nil {
+			t.Fatal(name)
+		}
+	}
+	if _, e := p.readCompose("/volume1/Other", "compose.yaml"); e == nil {
+		t.Fatal("missing grant")
+	}
+	reject := func() {
+		t.Helper()
+		if _, e := p.readCompose(dir, "compose.yaml"); e == nil {
+			t.Fatal("unsafe source")
+		}
+	}
+	must(os.Link(path, path+".other"))
+	reject()
+	must(os.Remove(path))
+	must(os.Symlink(path+".other", path))
+	reject()
+	must(os.Remove(path))
+	must(syscall.Mkfifo(path, 0600))
+	reject()
+	must(os.Remove(path))
+	for _, b := range [][]byte{nil, {0xff}, {0}, []byte(strings.Repeat("a", 128<<10+1))} {
+		must(os.WriteFile(path, b, 0600))
+		reject()
 	}
 }

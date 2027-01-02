@@ -197,3 +197,15 @@ func TestEditRuntimeProxy(t *testing.T) {
 		t.Fatal(diff)
 	}
 }
+
+func TestDetailsFields(t *testing.T) {
+	c := sampleInspect(t)
+	if err := json.Unmarshal([]byte(`{"Mounts":[{"Type":"bind","Source":"/etc","Destination":"/etc"},{"Type":"volume","Name":"cache","Source":"/private","Destination":"/cache"},{"Type":"bind","Source":"/volume1/Media","Destination":"/music"}]}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	v := c.details()
+	raw, e := json.Marshal(v)
+	if e != nil || len(v.Mounts) != 2 || v.Mounts[0].Source != "cache" || v.Mounts[1].Source != "/volume1/Media" || strings.Contains(string(raw), "alpha") || strings.Contains(string(raw), "/private") {
+		t.Fatal(v, e)
+	}
+}

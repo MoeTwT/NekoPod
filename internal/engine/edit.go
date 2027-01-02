@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/MoeTwT/NekoPod/internal/tcpproxy"
 )
 
 var ErrUnsupported = errors.New("无法完整还原此容器。仅支持由 NekoPod 创建且配置受支持的独立容器或 Pod 成员")
@@ -50,6 +52,13 @@ func DecodeCreate(argv []string) (Request, error) {
 			q.Network = v
 		case "--pod":
 			q.Pod = v
+		case "--annotation":
+			value, ok := strings.CutPrefix(v, tcpproxy.Annotation+"=")
+			if !ok {
+				return Request{}, ErrUnsupported
+			}
+			endpoint, bypass, _ := strings.Cut(value, "|")
+			q.RuntimeProxy = RuntimeProxy{Endpoint: endpoint, NoProxy: bypass, Transparent: true}
 		case "--label":
 			// Only accept our own block and verify the full regenerated argv below.
 			end := i + 2*len(runtimeKeys)

@@ -40,6 +40,7 @@ const busy = ref(false),
   error = ref(""),
   pinned = ref(false),
   manual = ref("");
+const connection = ref<InstanceType<typeof PullConnection>>();
 const list = ref<HTMLElement>();
 const activePage = computed(() => (repo.value ? tagPage.value : page.value));
 const current = computed(() => (repo.value ? tags.value : results.value));
@@ -221,7 +222,7 @@ function selectTag(t: Tag) {
           {{ site ? (term.trim() ? "查询标签" : "浏览目录") : "搜索" }}
         </button>
       </div>
-      <PullConnection v-model="proxy" />
+      <PullConnection ref="connection" v-model="proxy" label="仓库连接" />
     </form>
     <div v-if="accountError" class="notice" role="alert">
       {{ accountError }}<button @click="refreshHosts">刷新登录列表</button>
@@ -270,10 +271,11 @@ function selectTag(t: Tag) {
       </div>
       <div v-else-if="error" class="notice" role="alert">
         <span>{{ error }}</span><span class="grow" /><button
-          @click="load(repo, activePage)"
+          v-if="store.data?.ProxyProfiles"
+          @click="connection?.focusMethod()"
         >
-          重试
-        </button>
+          检查代理</button
+        ><button @click="load(repo, activePage)">重试</button>
       </div>
       <template v-else-if="current">
         <div class="line pager">
@@ -319,7 +321,12 @@ function selectTag(t: Tag) {
                   次拉取</small
                 >
               </div>
-              <button @click="selectRepo(item.Name)"><Tags />查看标签</button>
+              <button
+                @click="emit('pull', source + '/' + item.Name + ':latest')"
+                title="确认拉取 latest 标签"
+              >
+                <ArrowDownToLine />拉取 latest</button
+              ><button @click="selectRepo(item.Name)"><Tags />查看标签</button>
             </div>
             <p v-if="!current.Repositories.length" class="empty">
               未找到公开镜像，请更换关键词或来源。

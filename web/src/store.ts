@@ -1,7 +1,11 @@
 import { packageRequest } from "./session";
 import { defineStore } from "pinia";
 import { ref } from "vue";
-export type ProxySettings = { Endpoint: string; NoProxy: string };
+export type ProxySettings = {
+  Transparent?: boolean;
+  Endpoint: string;
+  NoProxy: string;
+};
 export type ShareMount = { Source: string; Target: string; Writable: boolean };
 export type Row = {
   Id: string;
@@ -10,6 +14,7 @@ export type Row = {
   Service?: string;
   Names?: string[];
   Image?: string;
+  ImageID?: string;
   State?: string;
   Status?: string;
   Driver?: string;
@@ -38,6 +43,8 @@ type Snapshot = Record<Page, Row[]> & {
   RegistryCA?: boolean;
   RegistryPush?: boolean;
   RuntimeProxy?: boolean;
+  TransparentProxy?: boolean;
+  ContainerDetails?: boolean;
   ProjectDirectory?: boolean;
   ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };

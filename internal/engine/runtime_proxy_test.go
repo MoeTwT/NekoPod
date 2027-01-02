@@ -79,3 +79,30 @@ func TestRuntimeProxyRoundTrip(t *testing.T) {
 		t.Fatal("manual proxy rejected", e)
 	}
 }
+
+func TestTransparentRoundTrip(t *testing.T) {
+	q := Request{Action: "create", Target: "player", Image: strings.Repeat("a", 64), Network: "nekopod", RuntimeProxy: RuntimeProxy{Transparent: true, Endpoint: "http://192.0.2.1:3128", NoProxy: "198.51.100.0/24"}}
+	args, err := q.Args()
+	if err != nil || !slices.Contains(args, "--annotation") || slices.Contains(args, "--env") {
+		t.Fatal(args, err)
+	}
+	decoded, err := DecodeCreate(append([]string{"podman"}, args...))
+	if err != nil || decoded.RuntimeProxy != q.RuntimeProxy {
+		t.Fatal(decoded, err)
+	}
+	for _, v := range []string{"pod", "none", "manual"} {
+		next := q
+		switch v {
+		case "pod":
+			next.Network = ""
+			next.Pod = strings.Repeat("b", 64)
+		case "none":
+			next.Network = "none"
+		case "manual":
+			next.Env = []string{"HTTPS_PROXY=manual"}
+		}
+		if _, err := next.Args(); err == nil {
+			t.Fatal(v)
+		}
+	}
+}

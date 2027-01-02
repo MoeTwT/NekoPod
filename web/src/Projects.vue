@@ -32,6 +32,7 @@ import RuntimeProxy from "./RuntimeProxy.vue";
 import PullConnection from "./PullConnection.vue";
 import ComposeEditor from "./ComposeEditor.vue";
 type Project = {
+  Directory?: string;
   Name: string;
   Revision: string;
   Owner: string;
@@ -76,14 +77,64 @@ type Files = Record<FileKey, string> & {
   Directory?: string;
   RuntimeProxy?: ProxySettings;
 };
-type Choice = { Path: string; Writable: boolean; Problem: string };
+type Choice = {
+  ComposeFiles?: string[];
+  Path: string;
+  Writable: boolean;
+  Problem: string;
+};
 const directories = ref<Choice[]>([]),
   exportConfirm = ref(false);
 const selectedDir = computed(() =>
   directories.value.find((g) => g.Path === files.value.Directory && !g.Problem),
 );
+const sourceName = ref("");
+const confirmImport = ref(false);
+watch(sourceName, () => {
+  confirmImport.value = false;
+});
+watch(selectedDir, (dir) => {
+  sourceName.value = dir?.ComposeFiles?.[0] || "";
+});
+async function importExisting() {
+  const dir = selectedDir.value?.Path;
+  const source = sourceName.value;
+  if (!dir || !source) return;
+  const before = files.value.YAML;
+  if (before.trim() && before !== template && !confirmImport.value) {
+    confirmImport.value = true;
+    return;
+  }
+  confirmImport.value = false;
+  const yaml = await api("import", {
+    Target: source,
+    Files: { Directory: dir },
+  });
+  if (
+    files.value.Directory !== dir ||
+    files.value.YAML !== before ||
+    typeof yaml !== "string"
+  )
+    throw Error("项目目录或编辑内容已变化，请重新读取");
+  files.value.YAML = yaml;
+  file.value = "YAML";
+  diff.value = false;
+  serial.value++;
+  if (!name.value && !rev.value) {
+    const folder = dir.split("/").pop() || "";
+    if (/^[a-z0-9][a-z0-9_-]{0,31}$/.test(folder)) name.value = folder;
+  }
+}
 async function loadDirectories() {
   directories.value = await call({ Action: "share-list" });
+}
+async function refreshCapabilities() {
+  // Keep this editor mounted and preserve unsaved YAML if the helper is restarting.
+  const status = await call({ Action: "status" });
+  if (!status.ProjectDirectory)
+    throw Error("本机管理服务仍需升级到 0.6.7 或更高版本");
+  store.data = status;
+  await loadDirectories();
 }
 async function exportDraft() {
   const dir = files.value.Directory;
@@ -228,6 +279,7 @@ watch(
     note.value = "";
     discard.value = false;
     exportConfirm.value = false;
+    confirmImport.value = false;
     error.value = "";
   },
   { deep: true },
@@ -286,7 +338,7 @@ function close() {
 }
 async function save() {
   if (files.value.RuntimeProxy && !files.value.RuntimeProxy.Endpoint)
-    throw Error("请填写运行时代理地址，或选择不注入代理变量");
+    throw Error("请填写运行时代理地址，或选择关闭运行时代理");
   const contents = JSON.stringify([name.value, files.value]);
   const p: Project = await api("save", {
     Target: name.value,
@@ -300,6 +352,13 @@ async function save() {
   await load();
 }
 async function validate() {
+  if (
+    !store.data?.ProjectDirectory &&
+    /(^|[,{\s])container_name\s*:/m.test(
+      files.value.YAML + "\n" + files.value.Override,
+    )
+  )
+    await refreshCapabilities();
   const contents = JSON.stringify([name.value, files.value]);
   const preview = await api("validate", {
     Target: name.value,
@@ -427,7 +486,10 @@ function download() {
       <template v-if="current">
         <div class="project-title">
           <FolderKanban />
-          <h2>{{ current.Name }}</h2>
+          <div>
+            <h2>{{ current.Name }}</h2>
+            <small v-if="current.Directory">{{ current.Directory }}</small>
+          </div>
           <span class="status" :class="{ running: running(current) }">{{
             current.Deployed
               ? running(current) + " / " + members(current).length + " 运行中"
@@ -528,6 +590,9 @@ function download() {
           "
         >
           <FolderKanban /><b>{{ p.Name }}</b
+          ><small v-if="p.Directory" :title="p.Directory" class="path">{{
+            p.Directory
+          }}</small
           ><small v-if="p.Changed && p.Deployed">有未部署的改动</small
           ><span class="grow" /><span
             class="status"
@@ -576,8 +641,8 @@ function download() {
               placeholder="例如 home-web"
               maxlength="32"
             />
+            <label for="project-directory">项目目录（.）</label>
             <template v-if="store.data?.ProjectDirectory">
-              <label for="project-directory">项目目录（.）</label>
               <select
                 id="project-directory"
                 :disabled="working"
@@ -587,7 +652,7 @@ function download() {
                     ($event.target as HTMLSelectElement).value || undefined
                 "
               >
-                <option value="">未指定 · 仅保存内部草稿</option>
+                <option value="">未选择 · 不能使用相对挂载</option>
                 <option
                   v-if="files.Directory && !selectedDir"
                   :value="files.Directory"
@@ -612,17 +677,32 @@ function download() {
                 <RefreshCw />
               </button>
             </template>
+            <template v-else>
+              <select id="project-directory" disabled>
+                <option>本机管理服务需升级</option>
+              </select>
+              <button
+                type="button"
+                :disabled="working"
+                @click="perform(refreshCapabilities)"
+              >
+                <RefreshCw />重新检测
+              </button>
+            </template>
             <span class="grow" /><label v-if="original" class="check"
               ><input type="checkbox" v-model="diff" />对比已部署版本</label
             >
           </div>
           <small v-if="!store.data?.ProjectDirectory"
-            >项目目录和自定义容器名需将本机管理服务更新到 0.6.7
-            或更高版本。</small
+            >套件已更新，本机管理服务仍需升级到 0.6.7
+            或更高版本才能使用项目目录和
+            container_name。升级后点击「重新检测」，可保留当前编辑内容。</small
           >
           <small v-else-if="files.Directory"
-            >相对路径以
-            {{ files.Directory }} 为起点。请先建好需要挂载的子目录。{{
+            ><code>.</code> 指向 <b>{{ files.Directory }}</b>，<code
+              >./data</code
+            >
+            指向 <b>{{ files.Directory }}/data</b>。请先建好要挂载的子目录。{{
               original && original.Directory !== files.Directory
                 ? "已更改目录，原数据不会自动迁移。"
                 : ""
@@ -632,6 +712,42 @@ function download() {
             >尚无可用目录。使用 ./data 等相对路径前，请由管理员在
             data/shares.json 授权项目目录。</small
           >
+          <small v-else
+            >使用 . 或 ./data 前先选择 NAS
+            上的项目目录。校验后可核对每条挂载的完整路径。</small
+          >
+          <div v-if="selectedDir?.ComposeFiles?.length" class="source-row">
+            <label
+              >已有配置<select v-model="sourceName" :disabled="working">
+                <option
+                  v-for="filename in selectedDir.ComposeFiles"
+                  :key="filename"
+                >
+                  {{ filename }}
+                </option>
+              </select></label
+            >
+            <button
+              type="button"
+              :disabled="working"
+              @click="perform(importExisting)"
+            >
+              <FileCode2 />{{
+                confirmImport ? "确认替换编辑内容" : "读取到编辑器"
+              }}
+            </button>
+            <button
+              v-if="confirmImport"
+              type="button"
+              @click="confirmImport = false"
+            >
+              取消
+            </button>
+            <small
+              >替换当前主文件内容，保留覆盖文件和 .env。不会改写 NAS
+              原文件。</small
+            >
+          </div>
           <div class="actions files">
             <button
               type="button"
@@ -720,14 +836,27 @@ function download() {
               <span v-if="s.PidsLimit"> · 最多 {{ s.PidsLimit }} 个进程</span>
               <span v-if="s.Mounts?.length"> · {{ s.Mounts.join("、") }}</span>
               <div v-if="s.RuntimeProxy">
-                运行时代理 {{ s.RuntimeProxy.Endpoint
+                {{
+                  s.RuntimeProxy.Transparent
+                    ? "透明代理 · IPv4 TCP"
+                    : "运行时代理"
+                }}
+                {{ s.RuntimeProxy.Endpoint
                 }}<template v-if="s.RuntimeProxy.NoProxy">
                   · 绕过 {{ s.RuntimeProxy.NoProxy }}</template
                 >
               </div>
               <div v-else-if="files.RuntimeProxy">不注入运行时代理</div>
               <div v-for="m in s.Shares" :key="m.Target">
-                {{ m.Source }} → {{ m.Target }} ·
+                <template
+                  v-if="
+                    files.Directory &&
+                    (m.Source === files.Directory ||
+                      m.Source.startsWith(files.Directory + '/'))
+                  "
+                  ><code>.{{ m.Source.slice(files.Directory.length) }}</code>
+                  = </template
+                >{{ m.Source }} → {{ m.Target }} ·
                 {{ m.Writable ? "读写" : "只读" }}
               </div>
             </div>
@@ -863,6 +992,29 @@ th:last-child {
 th:nth-child(2),
 th:nth-child(4) {
   width: 26%;
+}
+.source-row,
+.source-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.source-row {
+  flex-shrink: 0;
+}
+.source-row small {
+  flex: 1;
+  min-width: 180px;
+}
+.path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.body small {
+  overflow-wrap: anywhere;
 }
 #project-directory {
   max-width: min(310px, 100%);

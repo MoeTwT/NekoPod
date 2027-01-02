@@ -7,6 +7,7 @@ import ProxyButton from "./ProxyButton.vue";
 type Profile = { Name: string; Endpoint: string; Authenticated: boolean };
 const props = defineProps<{
   network?: string;
+  pod?: boolean;
   project?: boolean;
   disabled?: boolean;
 }>();
@@ -55,9 +56,22 @@ function choose(event: Event) {
     (p) => "@" + p.Name === key && !p.Authenticated,
   );
   value.value = {
+    Transparent: value.value?.Transparent,
     Endpoint: profile?.Endpoint ?? value.value?.Endpoint ?? "",
     NoProxy: value.value?.NoProxy ?? "localhost,127.0.0.1,::1",
   };
+}
+const previousBypass = ref<string>();
+function changeMode(e: Event) {
+  const p = value.value;
+  if (!p) return;
+  const transparent = (e.target as HTMLSelectElement).value === "transparent";
+  if (transparent) {
+    previousBypass.value = p.NoProxy;
+    if (p.NoProxy === "localhost,127.0.0.1,::1") p.NoProxy = "";
+  } else if (!p.NoProxy && previousBypass.value)
+    p.NoProxy = previousBypass.value;
+  p.Transparent = transparent;
 }
 const local = computed(() =>
   /^[a-z0-9]+:\/\/(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]):/i.test(
@@ -80,12 +94,14 @@ function useGateway() {
   <details ref="details" class="runtime" @toggle="load" :inert="disabled">
     <summary>
       <Cable />{{ project ? "项目运行时代理" : "运行时代理"
-      }}<small>{{ value ? "已设置" : "未设置" }}</small>
+      }}<small>{{
+        value?.Transparent ? "透明 TCP" : value ? "环境变量" : "未设置"
+      }}</small>
     </summary>
     <div class="options">
       <label
         >代理方式<select :value="selected" @change="choose">
-          <option value="">不注入代理变量</option>
+          <option value="">关闭运行时代理</option>
           <option value="custom">自定义地址</option>
           <optgroup label="复制已保存的地址" v-if="profiles.length">
             <option
@@ -109,6 +125,18 @@ function useGateway() {
     </div>
     <small v-if="error" class="error">{{ error }}</small>
     <template v-if="value">
+      <label v-if="store.data?.TransparentProxy"
+        >代理模式<select
+          :value="value.Transparent ? 'transparent' : 'env'"
+          @change="changeMode"
+        >
+          <option value="env">环境变量</option>
+          <option value="transparent" :disabled="pod">
+            透明代理 · IPv4 TCP
+          </option>
+        </select></label
+      >
+      <small v-if="pod">Pod 共享网络，仅支持环境变量。</small>
       <label
         >运行时代理地址<input
           required
@@ -117,7 +145,11 @@ function useGateway() {
             value.Endpoint = ($event.target as HTMLInputElement).value.trim();
             selected = 'custom';
           "
-          placeholder="http://proxy.example.org:7890"
+          :placeholder="
+            value.Transparent
+              ? 'http://192.0.2.1:7890'
+              : 'http://proxy.example.org:7890'
+          "
           maxlength="512"
           spellcheck="false"
           autocomplete="off"
@@ -134,20 +166,33 @@ function useGateway() {
           改用网关 {{ gateway }}
         </button>
       </div>
+      <small v-else-if="value.Transparent"
+        >使用容器可达的 IPv4 地址和端口，支持免认证 HTTP
+        CONNECT、SOCKS5。上游失败不回退直连。UDP、IPv6 不经过代理。</small
+      >
       <small v-else
         >支持 HTTP、HTTPS、SOCKS5 和 SOCKS5h，不含账号密码。{{
           gateway ? "当前网关 " + gateway + "。" : ""
         }}同机代理需监听容器可达的地址，并允许容器网段。</small
       >
       <label
-        >绕过代理（NO_PROXY）<input
+        >{{ value.Transparent ? "直连 IPv4 地址或网段" : "绕过代理（NO_PROXY）"
+        }}<input
           v-model.trim="value.NoProxy"
           maxlength="1024"
-          placeholder="localhost,127.0.0.1,::1,db,.example.org"
+          :placeholder="
+            value.Transparent
+              ? '例如 192.0.2.0/24'
+              : 'localhost,127.0.0.1,::1,db,.example.org'
+          "
           spellcheck="false"
           autocomplete="off"
       /></label>
-      <small
+      <small v-if="value.Transparent"
+        >逗号分隔，最多 32
+        项。回环和代理端口自动直连。需要直连的局域网、项目内服务请填写对应网段。容器内应用无需配置代理。</small
+      >
+      <small v-else
         >用逗号分隔主机、域名、IP 或
         CIDR。仅对支持代理环境变量的应用生效。代理地址对容器可见。修改已保存的代理不会自动更新容器。</small
       >
