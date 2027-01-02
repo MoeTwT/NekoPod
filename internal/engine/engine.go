@@ -349,6 +349,7 @@ type Snapshot struct {
 	PrivateCatalog    bool
 	RegistryCA        bool
 	RegistryPush      bool
+	ImageRetry        bool
 	ProjectDirectory  bool
 	RegistrySearch    bool
 	Rebuild           bool
@@ -433,6 +434,7 @@ func Status(ctx context.Context) (Snapshot, error) {
 	s.PrivateCatalog = true
 	s.RegistryCA = true
 	s.RegistryPush = true
+	s.ImageRetry = true
 	s.RuntimeProxy = true
 	s.FolderBrowser = true
 	s.TaskHistory = true

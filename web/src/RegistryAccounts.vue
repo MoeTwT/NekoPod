@@ -2,16 +2,17 @@
 import { computed, onMounted, ref, watch } from "vue";
 import {
   Server,
+  Globe,
   KeyRound,
   FolderOpen,
-  LogOut,
   Plus,
   X,
-  ArrowDownToLine,
-  RefreshCw,
+  Settings2,
 } from "@lucide/vue";
 import PullConnection from "./PullConnection.vue";
 import RegistryCertificates from "./RegistryCertificates.vue";
+import ChoiceMenu from "./ChoiceMenu.vue";
+import { publicRegistries } from "./registries";
 import { call, useEngine } from "./store";
 const store = useEngine();
 
@@ -25,7 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   visible: [boolean];
   pull: [string, string];
-  browse: [string, string];
+  browse: [string, string, boolean];
   changed: [string[]];
   connection: [string];
 }>();
@@ -51,10 +52,39 @@ const target = computed(() => {
 const saved = computed(
   () => target.value && hosts.value.includes(target.value),
 );
+const listTitle = computed(() => (props.allowPull ? "仓库设置" : "仓库登录"));
+const loginPresets = [...publicRegistries.map((item) => item.value), "ghcr.io"];
+const sites = computed(() => [
+  ...publicRegistries.map(({ value, label }) => ({
+    host: value,
+    label,
+    builtin: true,
+    signedIn: loaded.value && hosts.value.includes(value),
+  })),
+  ...(loaded.value ? hosts.value : [])
+    .filter((host) => !publicRegistries.some((item) => item.value === host))
+    .map((host) => ({ host, label: host, builtin: false, signedIn: true })),
+]);
+function operations(builtin: boolean) {
+  const actions = [];
+  if (builtin && props.allowBrowse)
+    actions.push({ value: "browse", label: "浏览目录" });
+  if (props.allowPull) actions.push({ value: "pull", label: "拉取镜像" });
+  actions.push(
+    { value: "update", label: "更新登录" },
+    { value: "logout", label: "退出登录" },
+  );
+  return actions;
+}
+function operate(host: string, action: string) {
+  if (action === "browse") browse(host);
+  else if (action === "pull") pull(host);
+  else edit(host, action === "logout");
+}
 const title = computed(
   () =>
     ({
-      list: "仓库登录",
+      list: listTitle.value,
       new: "登录镜像仓库",
       replace: "更新仓库登录",
       remove: "退出仓库登录",
@@ -108,7 +138,6 @@ async function open() {
   dialog.value?.showModal();
   await load();
   if (loaded.value && target.value && !saved.value) edit(target.value);
-  else if (loaded.value && !hosts.value.length) edit();
 }
 function close() {
   if (busy.value) return;
@@ -122,10 +151,10 @@ function pull(host: string) {
   close();
   emit("pull", host + "/", route);
 }
-function browse(host: string) {
+function browse(host: string, isPublic = false) {
   const route = connection.value;
   close();
-  emit("browse", host, route);
+  emit("browse", host, route, isPublic);
 }
 async function submit() {
   if (busy.value || state.value === "list") return;
@@ -183,11 +212,13 @@ async function submit() {
     v-else
     class="entry"
     type="button"
-    title="仓库登录"
-    aria-label="仓库登录"
+    :title="listTitle"
+    :aria-label="listTitle"
     @click="open"
   >
-    <KeyRound /><span>仓库登录</span>
+    <Settings2 v-if="allowPull" /><KeyRound v-else /><span>{{
+      listTitle
+    }}</span>
   </button>
   <Teleport to="#dialogs">
     <dialog
@@ -198,7 +229,11 @@ async function submit() {
     >
       <form @submit.prevent="submit" autocomplete="off">
         <header>
-          <h2><KeyRound />{{ title }}</h2>
+          <h2>
+            <Settings2 v-if="state === 'list' && allowPull" /><KeyRound
+              v-else
+            />{{ title }}
+          </h2>
           <span class="grow"></span>
           <RegistryCertificates
             v-if="store.data?.RegistryCA"
@@ -208,7 +243,7 @@ async function submit() {
           />
           <button
             type="button"
-            title="关闭仓库登录"
+            :title="'关闭' + title"
             :disabled="busy"
             @click="close"
           >
@@ -217,40 +252,63 @@ async function submit() {
         </header>
         <article>
           <p class="ok" role="status" v-if="message">{{ message }}</p>
-          <template v-if="state === 'list'">
-            <p v-if="busy">正在读取登录信息…</p>
-            <template v-else-if="loaded">
-              <small>本机管理员共用登录凭据，公开搜索仍为匿名访问。</small>
-              <div class="site" v-for="host in hosts" :key="host">
-                <strong><Server />{{ host }}</strong>
-                <div class="buttons">
-                  <button
-                    v-if="allowBrowse"
-                    type="button"
-                    @click="browse(host)"
-                  >
-                    <FolderOpen />浏览目录
-                  </button>
-                  <button v-if="allowPull" type="button" @click="pull(host)">
-                    <ArrowDownToLine />拉取镜像
-                  </button>
-                  <button type="button" @click="edit(host)">
-                    <RefreshCw />更新登录
-                  </button>
-                  <button
-                    class="logout"
-                    type="button"
-                    @click="edit(host, true)"
-                  >
-                    <LogOut />退出登录
-                  </button>
+          <ul v-if="state === 'list'" class="sites" aria-label="镜像仓库">
+            <li v-for="item in sites" :key="item.host" class="site">
+              <div class="identity">
+                <Globe v-if="item.builtin" /><Server v-else />
+                <div>
+                  <strong>{{ item.label }}</strong>
+                  <small>{{
+                    item.builtin ? item.host + " · 内置" : "私有仓库"
+                  }}</small>
                 </div>
               </div>
-              <p v-if="!hosts.length" class="blank">
-                <Server />尚未登录任何仓库
-              </p>
-            </template>
-          </template>
+              <span class="status" :class="{ running: item.signedIn }">
+                {{
+                  busy
+                    ? "读取中…"
+                    : !loaded
+                      ? "未知"
+                      : item.signedIn
+                        ? "已登录"
+                        : "匿名"
+                }}
+              </span>
+              <div class="buttons">
+                <button
+                  v-if="item.builtin && allowPull && store.data?.RegistrySearch"
+                  type="button"
+                  :disabled="busy"
+                  @click="browse(item.host, true)"
+                >
+                  选用
+                </button>
+                <button
+                  v-else-if="!item.builtin && allowBrowse"
+                  type="button"
+                  @click="browse(item.host)"
+                >
+                  <FolderOpen />浏览目录
+                </button>
+                <ChoiceMenu
+                  v-if="item.signedIn"
+                  class="operations"
+                  :items="operations(item.builtin)"
+                  :label="item.label + ' 操作'"
+                  placeholder="操作"
+                  @change="operate(item.host, $event)"
+                />
+                <button
+                  v-else
+                  type="button"
+                  :disabled="!loaded"
+                  @click="edit(item.host)"
+                >
+                  登录
+                </button>
+              </div>
+            </li>
+          </ul>
           <template v-else-if="state === 'remove'">
             <p>
               确认退出 <strong>{{ site }}</strong>？
@@ -273,7 +331,7 @@ async function submit() {
             <div class="buttons presets" v-if="state === 'new'">
               <button
                 type="button"
-                v-for="host in ['docker.io', 'ghcr.io', 'quay.io']"
+                v-for="host in loginPresets"
                 :key="host"
                 @click="site = host"
               >
@@ -410,15 +468,8 @@ article {
 .presets {
   margin: -4px 0 14px;
 }
-.site {
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-}
 .hint {
   display: block;
-  margin-bottom: 9px;
-}
-.hint {
   margin: 14px 0 0;
 }
 .ok {
@@ -431,28 +482,66 @@ article {
   }
 }
 
-.site strong {
-  display: flex;
-  gap: 8px;
+.sites {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.site {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 178px;
+  gap: 12px;
   align-items: center;
-  margin-bottom: 10px;
+  padding: 14px 0;
+}
+.site:first-child {
+  padding-top: 0;
+}
+.site:last-child {
+  padding-bottom: 0;
+}
+.site + .site {
+  border-top: 1px solid var(--line);
+}
+.site .status {
+  justify-self: start;
+}
+.identity {
+  display: flex;
+  gap: 10px;
+  align-items: center;
   font-size: 14px;
 }
-.site strong svg {
+.identity small {
+  display: block;
+  margin-top: 3px;
+}
+.identity svg {
   color: var(--blue);
 }
+.site .buttons {
+  justify-content: end;
+}
 .site .buttons button {
-  font-size: 12px;
-  padding: 5px 8px;
+  font-size: 13px;
+  padding: 6px 9px;
+  min-height: 34px;
   gap: 5px;
+}
+.site .buttons button:last-child,
+.operations {
+  width: 76px;
+}
+.site .buttons button:first-child:not(:last-child) {
+  flex: 1;
+  color: var(--blue);
+}
+.operations :deep(.trigger span) {
+  color: var(--fg);
 }
 .site .buttons svg {
   width: 14px;
   height: 14px;
-}
-.site:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
 }
 .presets button {
   font-family: ui-monospace, monospace;
@@ -461,21 +550,16 @@ article {
   background: var(--nav);
   border-radius: 18px;
 }
-.logout:hover {
-  color: var(--warn);
-  border-color: var(--warn);
-}
-
-.blank {
-  display: grid;
-  gap: 10px;
-  justify-items: center;
-  padding: 34px 10px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.blank svg {
-  height: 26px;
-  width: 26px;
+@media (max-width: 505px) {
+  .site {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .site .buttons {
+    grid-column: 1 / -1;
+  }
+  .site .buttons button:first-child:not(:last-child) {
+    flex: none;
+    min-width: 76px;
+  }
 }
 </style>

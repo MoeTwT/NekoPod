@@ -16,6 +16,7 @@ import { call, useEngine } from "./store";
 import ChoiceMenu from "./ChoiceMenu.vue";
 import RegistryTags from "./RegistryTags.vue";
 import PullConnection from "./PullConnection.vue";
+import { publicRegistries } from "./registries";
 
 type Repo = {
   Name: string;
@@ -30,8 +31,9 @@ const props = defineProps<{
   download: (image: string) => Promise<void>;
 }>();
 const store = useEngine();
-const source = ref("docker.io"),
+const source = ref(publicRegistries[0].value),
   term = ref("");
+const searchField = ref<HTMLInputElement>();
 const proxy = defineModel<string>({ required: true });
 const results = ref<Page>();
 const page = ref(1),
@@ -51,12 +53,11 @@ const count = new Intl.NumberFormat("zh-CN", {
 const hosts = ref<string[]>([]);
 const accountError = ref("");
 const sources = computed(() => [
-  { value: "docker.io", label: "Docker Hub", hint: "公开仓库" },
-  { value: "quay.io", label: "Quay.io", hint: "公开仓库" },
+  ...publicRegistries,
   ...hosts.value.map((h) => ({
     value: "private:" + h,
-    label: h,
-    hint: "已登录仓库",
+    label: "私有 · " + h,
+    hint: "已登录",
   })),
 ]);
 const isPrivate = computed(() => source.value.startsWith("private:"));
@@ -103,7 +104,8 @@ function updateHosts(next: string[], changed = true) {
   version++;
   hosts.value = next;
   accountError.value = "";
-  if (isPrivate.value && !next.includes(host.value)) source.value = "docker.io";
+  if (isPrivate.value && !next.includes(host.value))
+    source.value = publicRegistries[0].value;
   else if (isPrivate.value && changed) clearSearch();
 }
 async function refreshHosts() {
@@ -117,7 +119,13 @@ async function refreshHosts() {
   }
 }
 onMounted(refreshHosts);
-function browse(name: string) {
+function browse(name: string, isPublic = false) {
+  if (isPublic) {
+    if (!publicRegistries.some((item) => item.value === name)) return;
+    source.value = name;
+    nextTick(() => searchField.value?.focus());
+    return;
+  }
   if (!hosts.value.includes(name)) hosts.value = [...hosts.value, name];
   if (source.value === "private:" + name) clearSearch();
   else source.value = "private:" + name;
@@ -210,6 +218,7 @@ function move(index: number) {
         />
         <div class="search query-field">
           <Search /><input
+            ref="searchField"
             v-model="term"
             :placeholder="
               isPrivate ? '镜像路径，如 team/app' : '搜索镜像或输入仓库路径'

@@ -64,6 +64,8 @@ func progressTerminal() (master, slave *os.File) {
 // It remains safe to classify even when other proxy errors must be discarded.
 type transferError string
 
+const transferTimeout transferError = "network timeout"
+
 func (e transferError) Error() string { return string(e) }
 
 func runProgress(cmd *exec.Cmd, report func(TransferProgress)) error {
@@ -219,8 +221,14 @@ func (p *progressWriter) commit() {
 		for _, reason := range []string{"unauthorized", "denied:", "authentication required", "manifest unknown", "no image found in manifest list", "no space left on device", "toomanyrequests"} {
 			if strings.Contains(lower, reason) {
 				p.reason = reason
-				break
+				return
 			}
+		}
+		if p.reason == "" && (strings.Contains(lower, "i/o timeout") ||
+			strings.Contains(lower, "tls handshake timeout") ||
+			strings.Contains(lower, "context deadline exceeded") ||
+			strings.Contains(lower, "connection timed out")) {
+			p.reason = string(transferTimeout)
 		}
 	}
 }

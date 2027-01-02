@@ -186,7 +186,8 @@ function submit() {
         </button>
       </div>
       <div class="endpoint">
-        <code>{{ item.Endpoint }}</code><span>超时 {{ item.Timeout }} 秒</span
+        <code>{{ item.Endpoint }}</code><span
+          >请求超时 {{ item.Timeout }} 秒</span
         ><span v-if="item.Backup">备用 {{ item.Backup }}</span>
       </div>
       <div class="rule" v-for="key in keys" :key="key">
@@ -204,8 +205,11 @@ function submit() {
         拉取优先使用本次选择。自动匹配依次检查项目、仓库和默认代理。未匹配或命中绕过规则时直连。
       </p>
       <p>
-        失败时最多切换一次备用代理，不回退直连。测试仅检查到 Docker Hub
-        的连接。运行时代理需在容器或项目中单独配置。
+        拉取失败后最多切换一次备用代理，不回退直连。测试仅检查到 Docker Hub
+        的连接。
+      </p>
+      <p v-if="!store.data?.ImageRetry">
+        当前管理服务会将请求超时用于整次拉取。请同步更新管理服务以延长拉取时间。
       </p>
     </details>
     <div
@@ -252,7 +256,7 @@ function submit() {
                   placeholder="例如 本地代理"
               /></label>
               <label
-                >超时（秒）<input
+                >请求超时（秒）<input
                   type="number"
                   min="5"
                   max="45"
@@ -260,6 +264,10 @@ function submit() {
                   v-model.number="p.Timeout"
               /></label>
             </div>
+            <small v-if="store.data?.ImageRetry"
+              >请求超时用于查询、登录、测试和推送。拉取镜像时每个已保存代理最多尝试
+              10 分钟。</small
+            >
             <label
               >代理地址<input
                 type="text"

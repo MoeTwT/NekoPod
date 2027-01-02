@@ -167,7 +167,7 @@ func TestCancelPush(t *testing.T) {
 	var tr transferTracker
 	var l lane
 	l.write.Lock()
-	j := tr.launch(&l, imageTransfer{Push: true}, func(ctx context.Context) (string, error) {
+	j := tr.launch(&l, imageTransfer{Push: true}, "", func(ctx context.Context) (string, error) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	})

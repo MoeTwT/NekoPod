@@ -81,6 +81,9 @@ func RunRegistry(ctx context.Context, extra, args []string, host, user, secret, 
 		return "", nil
 	}
 	if e != nil {
+		if errors.Is(e, transferTimeout) {
+			return "", context.DeadlineExceeded
+		}
 		msg := strings.ToLower(e.Error())
 		if strings.Contains(msg, "unauthorized") || strings.Contains(msg, "denied:") || strings.Contains(msg, "authentication required") {
 			return "", ErrRegistryAuth

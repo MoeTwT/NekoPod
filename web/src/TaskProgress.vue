@@ -1,4 +1,11 @@
 <script lang="ts">
+export type LayerProgress = {
+  Layer: string;
+  Current: number;
+  Total: number;
+  Done: boolean;
+  Cached: boolean;
+};
 export type Progress = {
   Stage: string;
   Logs?: string[] | null;
@@ -6,6 +13,7 @@ export type Progress = {
   Total?: number;
   Unit?: string;
   MeasuredLayers?: number;
+  Layers?: LayerProgress[];
   Started: number;
   Updated: number;
 };

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/MoeTwT/NekoPod/internal/compose"
 	"github.com/MoeTwT/NekoPod/internal/engine"
@@ -28,6 +30,70 @@ func TestPullBackupOnly(t *testing.T) {
 	_, e := pull(t.Context(), fail, p, "docker.io/library/alpine", "", "")
 	if e == nil || strings.Contains(e.Error(), "private") || len(calls) != 2 || calls[0] != p.Profiles[0].Endpoint || calls[1] != p.Profiles[1].Endpoint {
 		t.Fatal(calls, e)
+	}
+}
+
+func TestProxyPullDeadlines(t *testing.T) {
+	const image = "docker.io/library/alpine"
+	p := proxy.Policy{View: proxy.View{Profiles: []proxy.Profile{
+		{Name: "first", Endpoint: "http://first.example:8080", Backup: "next", Default: true, Timeout: 30},
+		{Name: "next", Endpoint: "socks5h://next.example:1080", Timeout: 5},
+	}}}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+		defer cancel()
+		start := time.Now()
+		run := func(ctx context.Context, q engine.Request) (any, error) {
+			switch q.Proxy {
+			case p.Profiles[0].Endpoint:
+				<-ctx.Done()
+				return nil, ctx.Err()
+			case p.Profiles[1].Endpoint:
+				if elapsed := time.Since(start); elapsed != 10*time.Minute {
+					t.Fatalf("unexpected fallback at %v", elapsed)
+				}
+				time.Sleep(2 * time.Minute)
+				return "downloaded", ctx.Err()
+			default:
+				t.Fatal("unexpected route")
+				return nil, nil
+			}
+		}
+		got, err := pull(ctx, run, p, image, "", "")
+		if err != nil || got != "downloaded" {
+			t.Fatal(got, err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		calls := 0
+		run := func(ctx context.Context, q engine.Request) (any, error) {
+			calls++
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		_, err := pull(ctx, run, p, image, "", "")
+		if calls != 1 || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(calls, err)
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	_, err := pull(ctx, func(ctx context.Context, q engine.Request) (any, error) {
+		calls++
+		cancel()
+		return nil, ctx.Err()
+	}, p, image, "", "")
+	if calls != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatal(calls, err)
+	}
+	_, err = pull(t.Context(), func(context.Context, engine.Request) (any, error) {
+		return nil, context.DeadlineExceeded
+	}, p, image, "@next", "")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("lost last attempt timeout", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/MoeTwT/NekoPod/internal/engine"
 	"github.com/MoeTwT/NekoPod/internal/proxy"
@@ -44,22 +45,27 @@ func proxyAPI(ctx context.Context, q projectRequest) (result any, err error) {
 	}
 }
 
+// The profile deadline is for short registry operations. A Podman pull
+// includes all layers and local unpacking. Leave room for a backup proxy
+// within the transfer deadline; the caller's deadline always wins.
+const proxyPullTimeout = 10 * time.Minute
+
 func pull(ctx context.Context, run func(context.Context, engine.Request) (any, error), p proxy.Policy, image, choice, project string) (any, error) {
 	attempts, e := p.Route(choice, image, project)
 	if e != nil {
 		return nil, e
 	}
 	for i, a := range attempts {
-		if i > 0 {
-			step(ctx, "切换备用代理")
-		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if i > 0 {
+			step(ctx, "切换备用代理")
 		}
 		attempt := ctx
 		var cancel context.CancelFunc
 		if a.Timeout > 0 {
-			attempt, cancel = context.WithTimeout(ctx, a.Timeout)
+			attempt, cancel = context.WithTimeout(ctx, proxyPullTimeout)
 		}
 		v, e := run(attempt, engine.Request{Action: "pull", Image: image, Proxy: a.Address})
 		if cancel != nil {
@@ -67,6 +73,15 @@ func pull(ctx context.Context, run func(context.Context, engine.Request) (any, e
 		}
 		if e == nil {
 			return v, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if errors.Is(e, context.DeadlineExceeded) {
+			if i+1 < len(attempts) {
+				continue
+			}
+			return nil, context.DeadlineExceeded
 		}
 		if errors.Is(e, engine.ErrRegistryAuth) {
 			return nil, engine.ErrRegistryAuth
