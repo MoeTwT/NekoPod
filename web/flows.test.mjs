@@ -33,7 +33,7 @@ const Containers = [
 ];
 const status = {
   Info: {
-    Host: { Security: {}, MemTotal: 65536 },
+    Host: { Security: {}, MemTotal: 65536, Arch: "x86_64" },
     Store: {},
     Version: { Version: "5.8.11" },
   },
@@ -65,6 +65,8 @@ const status = {
 let searches = 0,
   checks = [],
   errors = [];
+const firstTagPage = Promise.withResolvers();
+const digest = "sha256:" + "f".repeat(64);
 const task = (Stage, ...Logs) => ({
   Stage,
   Logs,
@@ -95,7 +97,7 @@ const mock = {
     ],
   },
   "registry-tags": {
-    Tags: [{ Name: "latest", Platforms: ["amd64"] }],
+    Tags: [{ Name: "v1", Platforms: ["arm64/v8"] }],
     More: true,
   },
   "image-ports": ["80/tcp", "53/udp"],
@@ -186,8 +188,17 @@ const mock = {
           });
         if (b.Page === 2)
           return r.fulfill({
-            json: { Tags: [{ Name: "stable", Platforms: ["amd64"] }] },
+            json: {
+              Tags: [
+                {
+                  Name: "stable",
+                  Platforms: ["amd64", "arm64/v8"],
+                  Digest: digest,
+                },
+              ],
+            },
           });
+        await firstTagPage.promise;
       }
       if (!(a in mock)) errors.push("Unexpected action: " + a);
       return r.fulfill({ json: mock[a] || {} });
@@ -514,6 +525,7 @@ const mock = {
       tag = tags.getByRole("combobox", { name: "镜像标签" }),
       confirm = tags.getByRole("button", { name: "下载", exact: true }),
       pulls = () => checks.filter((b) => b.Action === "image-pull"),
+      tagRequests = () => checks.filter((b) => b.Action === "registry-tags"),
       localRow = (name) =>
         p.locator(".image-table tr").filter({ hasText: name });
     const downloadTag = async (name) => {
@@ -536,30 +548,68 @@ const mock = {
       status.Images.pop();
     };
     await browseCatalog();
+    await click("检查代理");
+    await p.locator(".catalog .route-settings").waitFor();
+    await click("收起");
     await click("重试");
     await repos.nth(1).waitFor();
+    assert.equal(
+      await p
+        .locator(".catalog .query")
+        .getByRole("button", { name: /自动匹配|仓库连接/ })
+        .count(),
+      0,
+    );
     assert.equal(await download.count(), 1);
     assert.ok(await download.isDisabled());
     await repos.first().click();
     await repos.nth(1).click();
     assert.equal(await repos.first().getAttribute("aria-pressed"), "false");
     assert.equal(await repos.nth(1).getAttribute("aria-pressed"), "true");
-    assert.equal(checks.filter((b) => b.Action === "registry-tags").length, 0);
     await download.click();
     assert.equal(await tag.inputValue(), "latest");
+    await downloadTag("docker.io/example/demo-web:latest");
+    assert.equal(pulls().at(-1).Proxy, "");
+    assert.equal(tagRequests().length, 0);
+
+    await browseCatalog();
+    await repos.nth(1).dblclick();
+    await tag.fill("custom");
+    assert.equal(tagRequests().length, 0);
+    assert.ok(await confirm.isEnabled());
+    await tag.fill("latest");
+    await tags.getByRole("button", { name: "展开标签" }).click();
+    try {
+      await tags.getByRole("status").waitFor();
+      assert.ok(await confirm.isDisabled());
+    } finally {
+      firstTagPage.resolve();
+    }
+    await tags.getByText("默认值").waitFor();
+    assert.equal(
+      await tags.getByRole("option").first().getAttribute("aria-label"),
+      "latest",
+    );
+    await tags.getByRole("option", { name: "v1" }).click();
+    assert.ok(await confirm.isDisabled());
+    assert.match(await tags.innerText(), /不支持|不兼容|amd64|x86_64/);
     await tag.click();
     await tags.getByText("加载更多标签").click();
     await tags.getByRole("option", { name: /stable/ }).click();
     assert.equal(await tag.inputValue(), "stable");
-    assert.equal(pulls().length, 0);
-    assert.equal(
-      checks.findLast((b) => b.Action === "registry-tags").Target,
-      "example/demo-web",
+    assert.ok(await confirm.isEnabled());
+    assert.doesNotMatch(await tags.innerText(), /amd64|arm64|按摘要/);
+    assert.deepEqual(
+      tagRequests().map((b) => b.Page),
+      [1, 2],
     );
-    await downloadTag("docker.io/example/demo-web:stable");
+    assert.equal(tagRequests().at(-1).Target, "example/demo-web");
+    await tags.getByRole("checkbox", { name: /sha-?256/i }).check();
+    await downloadTag("docker.io/example/demo-web@" + digest);
     await p.setViewportSize({ width: 560, height: 520 });
     await browseCatalog();
     await repos.first().dblclick();
+    await tag.click();
     await tags.getByText(/无法读取标签/).waitFor();
     await tag.fill("v2:bad");
     assert.ok(await confirm.isDisabled());
@@ -651,7 +701,7 @@ const mock = {
     );
     await click("重新拉取");
     assert.equal(await imageName.inputValue(), reference);
-    assert.equal(pulls().length, 3);
+    assert.equal(pulls().filter((b) => b.Image === reference).length, 1);
     await pull("pull-2", "重新连接");
 
     // Completion while this view is unmounted must refresh the image list.

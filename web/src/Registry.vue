@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
-  Settings2,
   RefreshCw,
   X,
   LoaderCircle,
@@ -75,15 +74,6 @@ const hasNext = computed(() =>
     : !!results.value?.More,
 );
 const connectionOpen = ref(false);
-const routeLabel = computed(() =>
-  !proxy.value
-    ? "自动匹配"
-    : proxy.value === "@direct"
-      ? "仅本次直连"
-      : proxy.value.startsWith("@") && proxy.value !== "@"
-        ? proxy.value.slice(1)
-        : "临时代理",
-);
 async function inspectConnection() {
   connectionOpen.value = true;
   await nextTick();
@@ -218,16 +208,6 @@ function move(index: number) {
           label="镜像来源"
           class="sources"
         />
-        <button
-          type="button"
-          title="仓库连接"
-          aria-label="仓库连接"
-          class="route"
-          :aria-expanded="connectionOpen"
-          @click="connectionOpen = !connectionOpen"
-        >
-          <Settings2 /><span>{{ routeLabel }}</span>
-        </button>
         <div class="search query-field">
           <Search /><input
             v-model="term"
@@ -256,12 +236,17 @@ function move(index: number) {
           {{ isPrivate ? (term.trim() ? "查询标签" : "浏览目录") : "搜索" }}
         </button>
       </div>
-      <div
-        class="route-settings"
-        v-show="connectionOpen"
-        @invalid.capture="connectionOpen = true"
-      >
+      <div class="route-settings" v-if="connectionOpen || proxy">
         <PullConnection ref="connection" v-model="proxy" label="仓库连接" />
+        <button
+          type="button"
+          @click="
+            proxy = '';
+            connectionOpen = false;
+          "
+        >
+          {{ proxy ? "恢复默认" : "收起" }}
+        </button>
       </div>
     </form>
     <div v-if="accountError" class="notice" role="alert">
@@ -404,7 +389,7 @@ function move(index: number) {
 .query {
   min-width: 0;
   display: grid;
-  grid-template-columns: auto minmax(128px, 19%) auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(128px, 19%) minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
 }
@@ -441,25 +426,16 @@ function move(index: number) {
   width: 15px;
   height: 15px;
 }
-.route {
-  font-size: 13px;
-  max-width: 145px;
-}
-.route span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.route[aria-expanded="true"] {
-  color: var(--blue);
-  background: var(--tint);
-  border-color: transparent;
-}
 .route-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 .route-settings :deep(.connection) {
+  flex: 1 1 220px;
   max-width: 460px;
   min-width: 0;
 }
@@ -604,12 +580,6 @@ function move(index: number) {
   margin: 0 12px 12px;
 }
 @container (max-width:720px) {
-  .route span {
-    display: none;
-  }
-  .route {
-    padding: 8px;
-  }
   .query .search input {
     font-size: 13px;
   }
@@ -618,12 +588,12 @@ function move(index: number) {
   .query {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
+  .sources {
+    grid-column: 2 / -1;
+  }
   .query-field {
     grid-column: 1 / span 2;
     max-width: none;
-  }
-  .route {
-    justify-self: end;
   }
   .lookup {
     padding: 9px;

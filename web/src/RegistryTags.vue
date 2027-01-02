@@ -49,27 +49,40 @@ const tag = computed(() => value.value.trim());
 const valid = computed(() =>
   /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(tag.value),
 );
-const visible = computed(() =>
-  tags.value.filter((t) => t.Name.toLowerCase().includes(filter.value)),
-);
+const defaultTag: Tag = { Name: "latest" };
+const visible = computed(() => {
+  // A default is a shortcut, not metadata from the registry. Don't offer
+  // it if a complete listing shows that this repository has no latest tag.
+  const latest = tags.value.find((t) => t.Name === defaultTag.Name);
+  const options = tags.value.filter((t) => t !== latest);
+  if (latest || more.value) options.unshift(latest ?? defaultTag);
+  return options.filter((t) => t.Name.toLowerCase().includes(filter.value));
+});
 const selected = computed(
   () => detail.value || tags.value.find((t) => t.Name === tag.value),
 );
-const arch = computed(() =>
-  store.data?.Info.Host.Arch === "x86_64"
-    ? "amd64"
-    : store.data?.Info.Host.Arch,
-);
-const platforms = computed(() => selected.value?.Platforms || []);
-const incompatible = computed(
-  () =>
-    platforms.value.length &&
-    arch.value &&
-    !platforms.value.some((p) => p.split("/")[0] === arch.value),
-);
+function architecture(platform = "") {
+  const name = platform.split("/")[0].toLowerCase();
+  if (name === "x86_64") return "amd64";
+  if (name === "aarch64") return "arm64";
+  return name;
+}
+const arch = computed(() => architecture(store.data?.Info.Host.Arch));
+const incompatible = computed(() => {
+  const platforms = selected.value?.Platforms;
+  // A registry may return only the tag name, without a platform index.
+  return (
+    !!arch.value &&
+    !!platforms?.length &&
+    !platforms.some((p) => architecture(p) === arch.value)
+  );
+});
 const disabled = computed(
   () =>
     !valid.value ||
+    incompatible.value ||
+    loading.value ||
+    inspecting.value ||
     (pinned.value && !selected.value?.Digest) ||
     submitting.value ||
     props.transferBusy,
@@ -150,7 +163,6 @@ watch(tag, () => {
 onMounted(() => {
   dialog.value?.showModal();
   field.value?.select();
-  load();
 });
 onBeforeUnmount(() => {
   listing?.abort();
@@ -164,12 +176,17 @@ function close() {
 }
 function show(query = "") {
   if (submitting.value) return;
+  if (!expanded.value && page === 1 && !tagError.value) load();
   active.value = -1;
   expanded.value = true;
   filter.value = query.toLowerCase().trim();
   if (list.value) list.value.scrollTop = 0;
 }
 function hide() {
+  if (loading.value) {
+    listing?.abort();
+    loading.value = false;
+  }
   active.value = -1;
   expanded.value = false;
 }
@@ -267,7 +284,9 @@ async function submit() {
               maxlength="128"
               spellcheck="false"
               @keydown="keydown"
-              @input="show(($event.target as HTMLInputElement).value)"
+              @input="
+                expanded && show(($event.target as HTMLInputElement).value)
+              "
               @click="!expanded && show()"
             />
             <button
@@ -302,7 +321,8 @@ async function submit() {
                 @click="choose(item)"
               >
                 <span>{{ item.Name }}</span>
-                <small v-if="item.Size"
+                <small v-if="item === defaultTag">默认值</small>
+                <small v-else-if="item.Size"
                   >{{ (item.Size / 1048576).toFixed(1) }} MiB</small
                 >
                 <Check v-if="item.Name === tag" />
@@ -329,32 +349,39 @@ async function submit() {
         </div>
         <div v-else-if="tagError" class="hint" role="alert">
           <span :title="tagError">无法读取标签，可直接输入</span>
-          <button type="button" :disabled="submitting" @click="load">
+          <button
+            type="button"
+            :disabled="submitting"
+            @click.stop="
+              show();
+              load();
+            "
+          >
             重试
           </button>
         </div>
         <small v-if="tag && !valid" class="error"
           >标签仅支持字母、数字、下划线、点和短横线，不能以点或短横线开头。</small
         >
-        <div v-if="selected?.Size || platforms.length" class="hint">
-          <span v-if="selected?.Size"
+        <small v-if="incompatible" role="alert" class="warn"
+          >该标签不支持本机架构 {{ arch }}</small
+        >
+        <div v-else-if="selected?.Size || selected?.Digest" class="metadata">
+          <span v-if="selected.Size"
             >{{ (selected.Size / 1048576).toFixed(1) }} MiB</span
           >
-          <span v-if="platforms.length">{{ platforms.join(" · ") }}</span>
+          <label v-if="selected.Digest" class="check">
+            <input
+              type="checkbox"
+              v-model="pinned"
+              :disabled="submitting"
+            />SHA256
+          </label>
         </div>
-        <small v-if="incompatible" class="warn"
-          >未列出本机 {{ arch }} 平台</small
+        <code
+          v-if="!incompatible && selected?.Digest && (pinned || isPrivate)"
+          >{{ selected.Digest }}</code
         >
-        <label v-if="selected?.Digest" class="check"
-          ><input
-            type="checkbox"
-            v-model="pinned"
-            :disabled="submitting"
-          />按摘要拉取</label
-        >
-        <code v-if="selected?.Digest && (pinned || isPrivate)">{{
-          selected.Digest
-        }}</code>
         <button
           v-if="isPrivate && !selected?.Digest"
           type="button"
@@ -362,7 +389,7 @@ async function submit() {
           :disabled="!valid || inspecting || submitting"
           @click="inspect"
         >
-          <LoaderCircle v-if="inspecting" class="spin" />查看摘要
+          <LoaderCircle v-if="inspecting" class="spin" />查看 SHA256
         </button>
         <div v-if="error" class="error" role="alert">{{ error }}</div>
       </article>
@@ -477,15 +504,28 @@ input[aria-expanded="true"] + button svg {
   font-weight: 500;
 }
 .hint,
+.metadata,
 .check {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px 0 0;
   font-size: 13px;
 }
-.hint {
+.hint,
+.metadata {
+  margin-top: 10px;
   color: var(--muted);
+}
+.metadata {
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.metadata span {
+  white-space: nowrap;
+}
+.check {
+  cursor: pointer;
+  color: var(--fg);
 }
 .hint span {
   overflow-wrap: anywhere;
