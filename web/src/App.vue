@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import packageVersion from "../../VERSION?raw";
 import PublishedPorts from "./PublishedPorts.vue";
 import ImagePorts from "./ImagePorts.vue";
 import {
@@ -611,7 +612,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.10 · 预览版</small>
+        ><small>v{{ packageVersion.trim().split("-")[0] }} · 预览版</small>
       </footer>
     </aside>
     <main ref="main">

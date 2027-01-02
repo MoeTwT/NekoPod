@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 if (!process.env.CHROMIUM)
   throw Error("Set CHROMIUM to the Chromium executable");
+const version = readFileSync(new URL("../VERSION", import.meta.url), "utf8")
+  .trim()
+  .split("-")[0];
 const path = "/volume1/Apps/demo",
   yaml =
     'services:\n  demo:\n    image: example/demo\n    container_name: test-player\n    volumes: ["./data:/data"]\n';
@@ -191,6 +195,11 @@ const mock = {
       await p.setViewportSize({ width, height });
       await open();
       await p.getByTitle("容器详情").first().waitFor();
+      assert.equal(
+        await p.getByText("v" + version + " · 预览版", { exact: true }).count(),
+        1,
+      );
+      assert.equal(await p.getByText("已暂停", { exact: true }).count(), 0);
       for (const name of [
         "概览",
         "容器",
