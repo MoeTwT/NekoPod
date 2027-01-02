@@ -99,3 +99,62 @@ func registryCA(ctx context.Context, q projectRequest) (v any, err error) {
 	}
 	return accounts.ListCAs()
 }
+
+// A push is a remote write. Resolve the saved account under the same lock as
+// logout and CA replacement, and never replay a failed write via a backup.
+func (t *transferTracker) startPush(l *lane, q projectRequest) (imageTransfer, error) {
+	dst, e := registry.PushDestination(q.Registry, q.Image, q.Tag)
+	if e != nil {
+		return imageTransfer{}, e
+	}
+	if !engine.ValidImageID(q.Target) || q.Confirm != dst || q.Revision == "" {
+		return imageTransfer{}, engine.ErrInvalid
+	}
+	if !l.write.TryLock() {
+		return imageTransfer{}, errors.New("当前引擎有任务正在执行，请稍后重试")
+	}
+	launch := false
+	defer func() {
+		if !launch {
+			l.write.Unlock()
+		}
+	}()
+	view, e := accounts.List()
+	if e != nil {
+		return imageTransfer{}, e
+	}
+	if view.Revision != q.Revision {
+		return imageTransfer{}, errors.New("仓库登录信息已变化，请重新打开推送窗口")
+	}
+	login, e := accounts.ForImage(dst)
+	if e != nil {
+		return imageTransfer{}, e
+	}
+	if login == nil {
+		return imageTransfer{}, errors.New("请先登录目标仓库")
+	}
+	dir, e := accounts.CertDir(q.Registry)
+	if e != nil {
+		return imageTransfer{}, e
+	}
+	policy, e := proxies.Read()
+	if e != nil {
+		return imageTransfer{}, e
+	}
+	routes, e := policy.Route(q.Proxy, dst, "")
+	if e != nil {
+		return imageTransfer{}, e
+	}
+	a := routes[0]
+	launch = true
+	return t.launch(l, imageTransfer{Image: dst, Push: true}, func(ctx context.Context) (string, error) {
+		if a.Timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, a.Timeout)
+			defer cancel()
+		}
+		digest, err := engine.PushImage(ctx, q.Target, dst, q.Registry, login.Username, login.Password, dir, a.Address)
+		engine.Audit("image-push", q.Target, err == nil)
+		return digest, err
+	}), nil
+}

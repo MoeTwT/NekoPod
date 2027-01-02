@@ -127,15 +127,17 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			return registryCA(ctx, q)
 		case "registry-accounts":
 			return accounts.List()
+		case "image-push":
+			return transfers.startPush(l, q)
 		case "image-pull":
 			policy, err := proxies.Read()
 			if err != nil {
 				return nil, err
 			}
 			return transfers.start(l, policy, q.Image, q.Proxy, local)
-		case "image-pull-status":
+		case "image-pull-status", "image-transfer-status":
 			return transfers.status(), nil
-		case "image-pull-cancel":
+		case "image-pull-cancel", "image-transfer-cancel":
 			return transfers.cancelJob(q.Job)
 		case "registry-catalog", "registry-private-tags", "registry-manifest":
 			if (q.Action == "registry-catalog") != (q.Target == "") || (q.Action == "registry-manifest") != (q.Tag != "") {
@@ -237,17 +239,17 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 			return nil, e
 		}
 		type preview struct {
-			Name, Image                 string
-			Depends                     []string
-			Ports                       []engine.Binding
-			CPUSet                      string
-			CPUMilli, PidsLimit, Memory int
-			Mounts                      []string
-			Shares                      []engine.ShareMount
+			Name, Image, ContainerName, User string
+			Depends                          []string
+			Ports                            []engine.Binding
+			CPUSet                           string
+			CPUMilli, PidsLimit, Memory      int
+			Mounts                           []string
+			Shares                           []engine.ShareMount
 		}
 		var out []preview
 		for _, s := range p.Services {
-			v := preview{Shares: s.Request.Shares, Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
+			v := preview{ContainerName: s.Request.Target, User: s.Request.Managed.User, Shares: s.Request.Shares, Name: s.Name, Image: s.Image, Depends: s.Depends, Ports: s.Request.Managed.Ports, CPUSet: s.Request.CPUSet, CPUMilli: s.Request.CPUMilli, PidsLimit: s.Request.PidsLimit, Memory: s.Request.Memory}
 			for _, m := range s.Request.Managed.Mounts {
 				v.Mounts = append(v.Mounts, m.Path)
 			}
@@ -281,7 +283,19 @@ func route(ctx context.Context, q projectRequest) (any, error) {
 		return nil, errors.New("项目已被修改，请先导出本地改动，再重新打开")
 	}
 	switch q.Action {
+	case "project-export":
+		if q.Confirm == "" || q.Confirm != r.Draft.Directory {
+			return nil, engine.ErrInvalid
+		}
+		e = shares.exportDraft(r.Draft)
+		engine.Audit(q.Action, r.Name, e == nil)
+		return e == nil, e
 	case "project-save":
+		if q.Files.Directory != "" {
+			if e = shares.check([]engine.ShareMount{{Source: q.Files.Directory}}); e != nil {
+				return nil, e
+			}
+		}
 		if e = q.Files.CheckSize(); e != nil {
 			return nil, e
 		}

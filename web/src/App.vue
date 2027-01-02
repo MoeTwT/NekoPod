@@ -28,6 +28,7 @@ import {
   Pause,
   X,
   ArrowDownToLine,
+  ArrowUpFromLine,
   Sun,
   Moon,
   Monitor,
@@ -44,6 +45,7 @@ import ProxyButton from "./ProxyButton.vue";
 import Registry from "./Registry.vue";
 import RegistryAccounts from "./RegistryAccounts.vue";
 
+import ImagePush from "./ImagePush.vue";
 import ImageTransfer from "./ImageTransfer.vue";
 import Grants from "./Grants.vue";
 const Projects = defineAsyncComponent(() => import("./Projects.vue"));
@@ -71,6 +73,8 @@ const page = ref<"projects" | Page | "overview" | "mcp">("overview"),
   target = ref(""),
   caption = ref(""),
   toast = ref("");
+const plaintext = window.location.protocol === "http:";
+const pushSource = ref<Row>();
 const catalogProxy = ref("");
 const catalog = ref(false),
   transferID = ref("");
@@ -224,6 +228,7 @@ onMounted(() => {
       !editing.value &&
       !proxyOpen.value &&
       !authOpen.value &&
+      !pushSource.value &&
       !browsing.value &&
       !modal.value
     ) {
@@ -445,7 +450,7 @@ async function submit() {
                 ? "浅色"
                 : "深色"
           }}</span></button
-        ><small>v0.6.6 · 预览版</small>
+        ><small>v0.6.7 · 预览版</small>
       </footer>
     </aside>
     <main>
@@ -499,6 +504,16 @@ async function submit() {
           }}
         </button>
       </header>
+      <div v-if="plaintext && !store.error && store.data" class="notice">
+        <TriangleAlert />局域网 HTTP
+        连接未加密。输入密码、令牌或敏感配置前，建议改用 HTTPS。
+      </div>
+      <ImagePush
+        v-if="pushSource"
+        :source="pushSource"
+        @close="pushSource = undefined"
+        @started="transferID = $event"
+      />
       <ImageTransfer
         v-if="page === 'Images' && store.data?.RegistrySearch"
         :key="transferID"
@@ -510,6 +525,14 @@ async function submit() {
         v-model="catalogProxy"
         @pull="fromRegistry"
       />
+      <section
+        class="empty"
+        v-else-if="page === 'mcp' && plaintext && !store.error"
+      >
+        <ShieldAlert />
+        <h2>AI 授权需要 HTTPS</h2>
+        请通过 HTTPS 登录 DSM 后再管理 MCP 密钥。
+      </section>
       <Grants v-else-if="page === 'mcp' && !store.error" />
       <Projects
         v-else-if="page === 'projects' && (editing || info?.Version?.Version)"
@@ -620,6 +643,14 @@ async function submit() {
             !store.data.RegistryAuth
           "
           >私有仓库登录需要将本机管理服务更新到 0.6.4 或更高版本。</small
+        >
+        <small
+          v-if="
+            page === 'Images' &&
+            store.data?.RegistryAuth &&
+            !store.data.RegistryPush
+          "
+          >推送镜像需要将本机管理服务更新到 0.6.7 或更高版本。</small
         >
         <div class="tools">
           <h2>
@@ -790,6 +821,12 @@ async function submit() {
                       </button>
                     </template>
                     <template v-else-if="page === 'Images'"
+                      ><button
+                        v-if="store.data?.RegistryPush"
+                        title="推送镜像"
+                        @click="pushSource = r"
+                      >
+                        <ArrowUpFromLine /></button
                       ><button title="创建容器" @click="open('create', r)">
                         <Plus /></button
                       ><button

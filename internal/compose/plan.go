@@ -27,7 +27,10 @@ import (
 var Name = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,31}$")
 var key = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}$")
 
-type Files struct{ YAML, Override, EnvFile string }
+type Files struct {
+	YAML, Override, EnvFile string
+	Directory               string `json:",omitempty"`
+}
 type Service struct {
 	Name, Image string
 	Depends     []string
@@ -40,6 +43,9 @@ type Plan struct {
 }
 
 func (f Files) CheckSize() error {
+	if f.Directory != "" && !engine.SharePath(f.Directory) {
+		return errors.New("请选择已授权的 NAS 项目目录")
+	}
 	if len(f.YAML)+len(f.Override)+len(f.EnvFile) > 128<<10 {
 		return errors.New("项目文件总计不能超过 128 KiB")
 	}
@@ -89,7 +95,7 @@ func parse(filename, text string) (types.ConfigFile, error) {
 			}
 			allowed := ""
 			if kind == "services" {
-				allowed = "image command entrypoint environment ports volumes depends_on restart read_only mem_limit cpu_shares cpuset cpus pids_limit"
+				allowed = "image container_name user command entrypoint environment ports volumes depends_on restart read_only mem_limit cpu_shares cpuset cpus pids_limit"
 			}
 			if kind == "networks" && k != "default" {
 				return cf, errors.New("仅支持项目独立的 default 网络")
@@ -141,6 +147,7 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 	prefix := "np-" + name + "-" + owner[:10] + "-"
 	plan.Network = prefix + "default"
 	used := map[string]bool{}
+	containers := map[string]bool{}
 	done := map[string]bool{}
 	var visit func(string) error
 	visit = func(n string) error {
@@ -180,8 +187,18 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 		if s.CPUS < 0 || s.CPUS > 1024 || float32(milli/1000) != s.CPUS {
 			return fmt.Errorf("%s 的 cpus 需为正数且最多三位小数", n)
 		}
-		m := &engine.Managed{Owner: owner, Project: name, Service: n, Restart: s.Restart, Entrypoint: s.Entrypoint, ReadOnly: s.ReadOnly}
+		m := &engine.Managed{ProjectDir: f.Directory, User: s.User, Owner: owner, Project: name, Service: n, Restart: s.Restart, Entrypoint: s.Entrypoint, ReadOnly: s.ReadOnly}
 		q := engine.Request{Action: "create", Target: prefix + n, Network: plan.Network, Managed: m, Command: s.Command, Memory: int(s.MemLimit >> 20), CPUShares: int(s.CPUShares), CPUSet: s.CPUSet, CPUMilli: int(milli), PidsLimit: int(s.PidsLimit)}
+		if s.ContainerName != "" {
+			if !key.MatchString(s.ContainerName) {
+				return fmt.Errorf("%s 的 container_name 需以字母或数字开头，限 40 位，可含点、短横线和下划线", n)
+			}
+			q.Target = s.ContainerName
+		}
+		if containers[q.Target] {
+			return fmt.Errorf("项目内容器名重复：%s", q.Target)
+		}
+		containers[q.Target] = true
 		if s.Command != nil && len(s.Command) == 0 {
 			return fmt.Errorf("%s 暂不支持清空镜像命令", n)
 		}
@@ -216,7 +233,23 @@ func Compile(ctx context.Context, name, owner string, f Files) (plan Plan, err e
 				if v.Volume != nil || v.Image != nil || v.Tmpfs != nil || v.Consistency != "" || v.Bind != nil && (v.Bind.SELinux != "" || v.Bind.Propagation != "" || v.Bind.Recursive != "") {
 					return fmt.Errorf("%s 不支持共享目录的重标记、传播或其他挂载选项", n)
 				}
-				q.Shares = append(q.Shares, engine.ShareMount{Source: v.Source, Target: v.Target, Writable: !v.ReadOnly})
+				source := v.Source
+				if source == "." || strings.HasPrefix(source, "./") {
+					if f.Directory == "" {
+						return fmt.Errorf("%s 使用了相对挂载，请先选择项目目录（.）", n)
+					}
+					source = f.Directory
+					if v.Source != "." && v.Source != "./" {
+						source += "/" + strings.TrimPrefix(v.Source, "./")
+					}
+					if !engine.SharePath(source) {
+						return fmt.Errorf("%s 的相对挂载路径无效，不能包含上级、隐藏或空目录", n)
+					}
+					m.Relative = append(m.Relative, len(q.Shares))
+				} else if !engine.SharePath(source) {
+					return fmt.Errorf("%s 请使用已授权的 NAS 绝对路径或项目目录下的 ./子目录", n)
+				}
+				q.Shares = append(q.Shares, engine.ShareMount{Source: source, Target: v.Target, Writable: !v.ReadOnly})
 				continue
 			}
 			_, declared := p.Volumes[v.Source]

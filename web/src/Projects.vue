@@ -33,6 +33,8 @@ type Project = {
   Rollback: boolean;
 };
 type Preview = {
+  ContainerName?: string;
+  User?: string;
   Name: string;
   Image: string;
   Depends?: string[];
@@ -62,7 +64,30 @@ const filenames = {
   EnvFile: ".env",
 };
 type FileKey = keyof typeof filenames;
-type Files = Record<FileKey, string>;
+type Files = Record<FileKey, string> & { Directory?: string };
+type Choice = { Path: string; Writable: boolean; Problem: string };
+const directories = ref<Choice[]>([]),
+  exportConfirm = ref(false);
+const selectedDir = computed(() =>
+  directories.value.find((g) => g.Path === files.value.Directory && !g.Problem),
+);
+async function loadDirectories() {
+  directories.value = await call({ Action: "share-list" });
+}
+async function exportDraft() {
+  const dir = files.value.Directory;
+  if (!dir || !selectedDir.value?.Writable || !exportConfirm.value) return;
+  if (!rev.value || dirty.value) await save();
+  if (dirty.value) throw Error("草稿已变化，请重新确认");
+  await api("export", {
+    Target: name.value,
+    Revision: rev.value,
+    Confirm: dir,
+  });
+  exportConfirm.value = false;
+  note.value = "配置已另存至项目目录";
+}
+
 const template = `services:
   web:
     image: docker.io/library/nginx:alpine
@@ -191,6 +216,8 @@ watch(
     plan.value = undefined;
     note.value = "";
     discard.value = false;
+    exportConfirm.value = false;
+    error.value = "";
   },
   { deep: true },
 );
@@ -227,6 +254,8 @@ function open(p?: Project) {
     saved.value = JSON.stringify([name.value, files.value]);
     edit.value = true;
     emit("editing", true);
+    directories.value = [];
+    if (store.data?.ProjectDirectory) await loadDirectories();
   });
 }
 function close() {
@@ -533,10 +562,63 @@ function download() {
               :disabled="!!rev || working"
               placeholder="例如 home-web"
               maxlength="32"
-            /><span class="grow" /><label v-if="original" class="check"
+            />
+            <template v-if="store.data?.ProjectDirectory">
+              <label for="project-directory">项目目录（.）</label>
+              <select
+                id="project-directory"
+                :disabled="working"
+                :value="files.Directory || ''"
+                @change="
+                  files.Directory =
+                    ($event.target as HTMLSelectElement).value || undefined
+                "
+              >
+                <option value="">未指定 · 仅保存内部草稿</option>
+                <option
+                  v-if="files.Directory && !selectedDir"
+                  :value="files.Directory"
+                  disabled
+                >
+                  {{ files.Directory }}（不可用）
+                </option>
+                <option
+                  v-for="g in directories.filter((d) => !d.Problem)"
+                  :key="g.Path"
+                  :value="g.Path"
+                >
+                  {{ g.Path }} · {{ g.Writable ? "读写" : "只读" }}
+                </option>
+              </select>
+              <button
+                type="button"
+                title="刷新项目目录"
+                :disabled="working"
+                @click="perform(loadDirectories)"
+              >
+                <RefreshCw />
+              </button>
+            </template>
+            <span class="grow" /><label v-if="original" class="check"
               ><input type="checkbox" v-model="diff" />对比已部署版本</label
             >
           </div>
+          <small v-if="!store.data?.ProjectDirectory"
+            >项目目录和自定义容器名需将本机管理服务更新到 0.6.7
+            或更高版本。</small
+          >
+          <small v-else-if="files.Directory"
+            >相对路径以
+            {{ files.Directory }} 为起点。请先建好需要挂载的子目录。{{
+              original && original.Directory !== files.Directory
+                ? "已更改目录，原数据不会自动迁移。"
+                : ""
+            }}</small
+          >
+          <small v-else-if="!directories.some((d) => !d.Problem)"
+            >尚无可用目录。使用 ./data 等相对路径前，请由管理员在
+            data/shares.json 授权项目目录。</small
+          >
           <div class="actions files">
             <button
               type="button"
@@ -547,12 +629,16 @@ function download() {
             >
               {{ v
               }}{{ original && files[k] !== original[k] ? " •" : "" }}</button
-            ><span class="grow" /><input
-              hidden
-              ref="input"
-              type="file"
-              @change="upload"
-            /><button
+            ><span class="grow" />
+            <button
+              v-if="selectedDir?.Writable"
+              type="button"
+              :disabled="working"
+              @click="exportConfirm = !exportConfirm"
+            >
+              另存到项目目录
+            </button>
+            <input hidden ref="input" type="file" @change="upload" /><button
               type="button"
               title="导入当前文件"
               :disabled="working"
@@ -561,6 +647,25 @@ function download() {
               <Upload /></button
             ><button type="button" title="导出当前文件" @click="download">
               <Download />
+            </button>
+          </div>
+          <div class="notice" v-if="exportConfirm">
+            将保存草稿，并在 {{ files.Directory }} 新建 compose.yaml
+            和其他非空配置文件（含
+            .env）。文件可能含明文凭据，已有同名文件时停止。
+            <button
+              type="button"
+              :disabled="working"
+              @click="perform(exportDraft)"
+            >
+              确认另存
+            </button>
+            <button
+              type="button"
+              :disabled="working"
+              @click="exportConfirm = false"
+            >
+              取消
             </button>
           </div>
           <ShareFolders
@@ -582,6 +687,8 @@ function download() {
             <div class="actions"><Check /><b>校验通过 · 按以下顺序启动</b></div>
             <div class="service" v-for="(s, i) in plan" :key="s.Name">
               <b>{{ i + 1 }}. {{ s.Name }}</b> · {{ s.Image }}
+              <span v-if="s.ContainerName"> · 容器 {{ s.ContainerName }}</span
+              ><span v-if="s.User"> · 用户 {{ s.User }}</span>
               <span v-for="p in s.Ports" :key="p.HostPort + '/' + p.Protocol">
                 · {{ p.Loopback ? "127.0.0.1" : "所有 IPv4 地址" }}:{{
                   p.HostPort
@@ -730,6 +837,10 @@ th:last-child {
 th:nth-child(2),
 th:nth-child(4) {
   width: 26%;
+}
+#project-directory {
+  max-width: min(310px, 100%);
+  min-width: 0;
 }
 .workspace {
   width: min(920px, 96%);

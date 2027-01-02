@@ -81,3 +81,80 @@ func TestNoUnauthorizedCreateOrProject(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestProjectDirectory(t *testing.T) {
+	root := t.TempDir()
+	p := sharePolicy{root: root, file: filepath.Join(root, "policy"), mounts: filepath.Join(root, "mounts"), uid: uint32(os.Getuid())}
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	const dir = "/volume1/Apps/Player"
+	const mounts = "1 2 3:4 / /volume1 rw - btrfs none rw\n"
+	local := filepath.Join(root, dir)
+	must(os.MkdirAll(local+"/data", 0755))
+	must(os.WriteFile(p.mounts, []byte(mounts), 0600))
+	grant := func(write bool) {
+		data, _ := json.Marshal([]grant{{Path: dir, Writable: write}})
+		must(os.WriteFile(p.file, data, 0600))
+	}
+	f := compose.Files{YAML: "services: {app: {image: busybox, volumes: ['./data:/data']}}", Directory: dir, EnvFile: "FEATURE=1"}
+	plan, e := compose.Compile(t.Context(), "demo", token(), f)
+	must(e)
+	q := plan.Services[0].Request
+	grant(false)
+	if p.checkRequest(q) == nil || p.exportDraft(f) == nil {
+		t.Fatal("allowed writes to read-only directory")
+	}
+	q.Shares[0].Writable = false
+	must(p.checkRequest(q))
+	grant(true)
+	q.Shares[0].Writable = true
+	must(p.checkRequest(q))
+	if p.check(q.Shares) == nil {
+		t.Fatal("allowed absolute child")
+	}
+	must(os.WriteFile(p.mounts, []byte(mounts+"2 3 4:5 / "+dir+"/data rw - btrfs none rw\n"), 0600))
+	if p.checkRequest(q) == nil {
+		t.Fatal("crossed mount")
+	}
+	must(os.WriteFile(p.mounts, []byte(mounts), 0600))
+	must(os.Rename(local+"/data", local+"/old"))
+	if p.checkRequest(q) == nil {
+		t.Fatal("accepted missing directory")
+	}
+	must(os.Symlink(local+"/old", local+"/data"))
+	if p.checkRequest(q) == nil {
+		t.Fatal("accepted symlink")
+	}
+	must(os.Symlink(p.file, local+"/.env"))
+	if p.exportDraft(f) == nil {
+		t.Fatal("followed symlink")
+	}
+	if _, e = os.Lstat(local + "/compose.yaml"); !os.IsNotExist(e) {
+		t.Fatal("partial export")
+	}
+	must(os.Remove(local + "/.env"))
+	must(p.exportDraft(f))
+	for file, expect := range map[string]string{"compose.yaml": f.YAML, ".env": f.EnvFile} {
+		path := filepath.Join(local, file)
+		content, e := os.ReadFile(path)
+		must(e)
+		info, e := os.Stat(path)
+		must(e)
+		if string(content) != expect || info.Mode().Perm() != 0600 {
+			t.Fatal(file)
+		}
+	}
+	f.YAML = "changed"
+	if p.exportDraft(f) == nil {
+		t.Fatal("overwrote configuration")
+	}
+	raw, e := os.ReadFile(local + "/compose.yaml")
+	must(e)
+	if string(raw) == f.YAML {
+		t.Fatal("overwritten")
+	}
+}

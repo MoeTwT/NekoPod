@@ -75,7 +75,7 @@ func (p Policy) Route(choice, image, project string) ([]Attempt, error) {
 		if choice != "" {
 			i = p.index(strings.TrimPrefix(choice, "@"))
 			if i < 0 {
-				return nil, errors.New("所选代理不存在，已停止拉取")
+				return nil, errors.New("所选代理不存在，请重新选择")
 			}
 		}
 		if i < 0 {

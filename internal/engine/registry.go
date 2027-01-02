@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 
@@ -69,7 +70,7 @@ func RunRegistry(ctx context.Context, extra, args []string, host, user, secret, 
 		argv = append(argv, "--cert-dir="+certDir)
 	}
 	argv = append(argv, args[1:]...)
-	out, e := run(ctx, extra, f, argv...)
+	out, e := run(ctx, extra, []*os.File{f}, argv...)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -98,4 +99,50 @@ func RunRegistry(ctx context.Context, extra, args []string, host, user, secret, 
 		return "", errors.New("无法确认拉取结果，请刷新本地镜像列表")
 	}
 	return out, nil
+}
+
+var ErrPushFailed = errors.New("推送失败，请检查写入权限、标签保护、证书和网络，并核对远端标签")
+var ErrPushDigest = errors.New("未取得有效的推送摘要，请先核对远端标签")
+
+func ValidImageID(source string) bool { return id.MatchString(source) }
+
+// PushImage only accepts a local ID and an explicit registry tag. Use a
+// separate anonymous fd for the digest so neither output stream is trusted.
+func PushImage(ctx context.Context, source, destination, host, user, secret, certDir, proxy string) (string, error) {
+	_, path, ok := strings.Cut(destination, "/")
+	if !ValidImageID(source) || !ok || !strings.HasPrefix(destination, host+"/") || !image.MatchString(destination) || !strings.Contains(path, ":") || strings.Contains(path, "@") || user == "" || secret == "" {
+		return "", ErrInvalid
+	}
+	extra, e := ProxyEnv(proxy)
+	if e != nil {
+		return "", e
+	}
+	f, e := registryFile(host, user, secret)
+	if e != nil {
+		return "", ErrAuthFile
+	}
+	defer f.Close()
+	fd, e := unix.MemfdCreate("nekopod-digest", unix.MFD_CLOEXEC)
+	if e != nil {
+		return "", ErrPushDigest
+	}
+	digest := os.NewFile(uintptr(fd), "digest")
+	defer digest.Close()
+	args := []string{"push", "--authfile=/proc/self/fd/3", "--digestfile=/proc/self/fd/4", "--quiet", "--tls-verify=true", "--retry=0"}
+	if certDir != "" {
+		args = append(args, "--cert-dir="+certDir)
+	}
+	args = append(args, source, "docker://"+destination)
+	_, e = run(ctx, extra, []*os.File{f, digest}, args...)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if e != nil {
+		return "", ErrPushFailed
+	}
+	b, e := io.ReadAll(io.NewSectionReader(digest, 0, 72))
+	if e != nil || len(b) != 71 || !strings.HasPrefix(string(b), "sha256:") || !id.Match(b[7:]) {
+		return "", ErrPushDigest
+	}
+	return string(b), nil
 }

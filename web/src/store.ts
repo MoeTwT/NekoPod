@@ -35,6 +35,8 @@ type Snapshot = Record<Page, Row[]> & {
   RegistryAuth?: boolean;
   PrivateCatalog?: boolean;
   RegistryCA?: boolean;
+  RegistryPush?: boolean;
+  ProjectDirectory?: boolean;
   ShareMounts?: boolean;
   Limits?: { CPUs: string; Quota: boolean; Pids: boolean };
   PodCreation: boolean;
@@ -62,9 +64,13 @@ export function checkAccess(status: number) {
     throw new Error("DSM 会话无效或已过期，请重新登录 DSM 并打开 NekoPod");
   if (status === 403)
     throw new Error("访问被拒绝，请检查 DSM 管理员权限和代理访问规则");
+  if (status === 421 && window.location.protocol === "http:")
+    throw new Error(
+      "HTTP 仅限同网段设备通过 NAS 内网 IP 和 DSM 端口直连。使用域名、代理或跨网段访问时，请改用 HTTPS。",
+    );
   if (status === 421)
     throw new Error(
-      "无法验证 HTTPS 来源。请使用 DSM 直连 HTTPS 地址，或检查 NekoPod 的可信反向代理设置",
+      "仅支持局域网 IP 直连或 HTTPS 域名。公网 IP 不可直连。使用反向代理时请检查可信代理设置。",
     );
 }
 export async function call(data: object, signal?: AbortSignal) {

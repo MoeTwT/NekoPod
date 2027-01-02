@@ -106,3 +106,55 @@ volumes:
 		}
 	}
 }
+
+func TestNamedProjectWithDirectory(t *testing.T) {
+	f := Files{Directory: "/volume2/Apps/player", YAML: `version: "3"
+services:
+  audio:
+    image: deluan/navidrome:latest
+    container_name: music-player
+    user: "1001:100"
+    ports: ["4533:4533"]
+    restart: unless-stopped
+    environment:
+      ND_SCANSCHEDULE: "@every 1h"
+      ND_ENABLESHARING: "true"
+    volumes: ["./data:/data", "/volume1/Albums:/music:ro"]
+`}
+	p, e := Compile(t.Context(), "audio", testOwner, f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := p.Services[0].Request
+	q.Image = strings.Repeat("a", 64)
+	args, e := q.Args()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"--name music-player", "--user=1001:100", "--network-alias audio", "--restart=unless-stopped", "src=/volume2/Apps/player/data,dst=/data", "src=/volume1/Albums,dst=/music"} {
+		if !strings.Contains(strings.Join(args, " "), want) {
+			t.Fatal(want)
+		}
+	}
+	if len(q.Managed.Relative) != 1 || q.Managed.Relative[0] != 0 || !q.Shares[0].Writable || q.Shares[1].Writable {
+		t.Fatal(q.Shares)
+	}
+	for _, src := range []string{".", "./", "./config/cache"} {
+		next := f
+		next.YAML = strings.Replace(f.YAML, "./data", src, 1)
+		if _, e := Compile(t.Context(), "audio", testOwner, next); e != nil {
+			t.Fatal(src, e)
+		}
+	}
+	for _, change := range [][2]string{{"./data", "../data"}, {"./data", "./a/../b"}, {"./data", "./.private"}, {"music-player", "--bad"}, {"1001:100", "-1"}, {"1001:100", "123:456:789"}} {
+		next := f
+		next.YAML = strings.Replace(f.YAML, change[0], change[1], 1)
+		if _, e := Compile(t.Context(), "audio", testOwner, next); e == nil {
+			t.Fatal(change)
+		}
+	}
+	f.YAML += "  other: {image: busybox, container_name: music-player}\n"
+	if _, e := Compile(t.Context(), "audio", testOwner, f); e == nil {
+		t.Fatal("duplicate name")
+	}
+}

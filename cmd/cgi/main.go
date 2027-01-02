@@ -34,7 +34,13 @@ func adminStatus(ctx context.Context) int {
 	return http.StatusForbidden
 }
 func valid(env func(string) string) bool {
-	return env("REQUEST_METHOD") == "POST" && secure(env) && env("HTTP_HOST") != "" && env("HTTP_ORIGIN") == "https://"+env("HTTP_HOST") && env("HTTP_X_NEKOPOD") == "1" && env("CONTENT_TYPE") == "application/json"
+	if env("REQUEST_METHOD") != "POST" || env("HTTP_HOST") == "" || env("HTTP_X_NEKOPOD") != "1" || env("CONTENT_TYPE") != "application/json" {
+		return false
+	}
+	if env("HTTP_ORIGIN") == "https://"+env("HTTP_HOST") {
+		return secure(env)
+	}
+	return directLAN(env, net.InterfaceAddrs)
 }
 func main() {
 	fmt.Print("Content-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")

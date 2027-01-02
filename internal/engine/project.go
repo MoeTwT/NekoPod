@@ -2,7 +2,10 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
 const ownerLabel = "io.nekopod.project-id"
@@ -17,6 +20,8 @@ type Binding struct {
 	Protocol       string
 }
 type Managed struct {
+	ProjectDir, User                 string
+	Relative                         []int
 	Ports                            []Binding
 	Owner, Project, Service, Restart string
 	Entrypoint                       []string
@@ -40,6 +45,16 @@ func (m Managed) args(a []string) ([]string, error) {
 		return nil, ErrInvalid
 	}
 	a = append(a, "--network-alias", m.Service, "--label", "com.docker.compose.service="+m.Service)
+	if m.User != "" {
+		parts := strings.Split(m.User, ":")
+		for _, v := range parts {
+			n, e := strconv.ParseUint(v, 10, 32)
+			if len(parts) > 2 || e != nil || n >= 1<<32-1 || strconv.FormatUint(n, 10) != v {
+				return nil, errors.New("user 请填写数字 UID 或 UID:GID")
+			}
+		}
+		a = append(a, "--user="+m.User)
+	}
 	if m.Restart != "" {
 		a = append(a, "--restart="+m.Restart)
 	}

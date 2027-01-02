@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -107,5 +109,73 @@ func TestRegistryCARequests(t *testing.T) {
 		if e == nil || !strings.Contains(e.Error(), "执行") {
 			t.Fatal("write not serialized")
 		}
+	}
+}
+
+func TestPushWithSavedLogin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const host = "registry.example:5000"
+	const dst = host + "/team/probe:v1"
+	login := registry.Login{Username: token(), Password: token()}
+	v, e := accounts.Update("", host, &login)
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := projectRequest{Request: engine.Request{Action: "image-push", Target: strings.Repeat("a", 64), Image: "team/probe"}, Registry: host, Tag: "v1", Confirm: dst, Revision: v.Revision}
+	var tr transferTracker
+	var l lane
+	for _, change := range []func(*projectRequest){
+		func(r *projectRequest) { r.Target = "busybox" }, func(r *projectRequest) { r.Confirm = "" }, func(r *projectRequest) { r.Tag = "latest" }, func(r *projectRequest) { r.Proxy = "@missing" },
+		func(r *projectRequest) { r.Registry = "another.example"; r.Confirm = r.Registry + "/team/probe:v1" },
+		func(r *projectRequest) { r.Revision = "stale" }, func(r *projectRequest) { r.Image = "../bad" },
+	} {
+		bad := q
+		change(&bad)
+		if _, e := tr.startPush(&l, bad); e == nil {
+			t.Fatal("rejected push queued")
+		}
+	}
+	if !l.write.TryLock() {
+		t.Fatal("validation leaked lock")
+	}
+	_, e = tr.startPush(&l, q)
+	l.write.Unlock()
+	if e == nil {
+		t.Fatal("push during write")
+	}
+	if e := os.WriteFile("nekopod", []byte("#!/bin/sh\nprintf 'sha256:%s' '"+q.Target+"' >&4\n"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	j, e := tr.startPush(&l, q)
+	if e != nil || !j.Push || j.Image != dst {
+		t.Fatal(j, e)
+	}
+	<-tr.done
+	result := tr.status()
+	if !result.Done || result.Digest != "sha256:"+q.Target || result.Error != "" || result.ID != j.ID {
+		t.Fatal(result)
+	}
+	if _, e := accounts.Update(v.Revision, host, nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = tr.startPush(&l, q); e == nil {
+		t.Fatal("used stale session")
+	}
+}
+
+func TestCancelPush(t *testing.T) {
+	var tr transferTracker
+	var l lane
+	l.write.Lock()
+	j := tr.launch(&l, imageTransfer{Push: true}, func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	if _, e := tr.cancelJob(j.ID); e != nil {
+		t.Fatal(e)
+	}
+	<-tr.done
+	if got := tr.status(); !got.Canceled || !got.Done || got.Digest != "" || !got.Push {
+		t.Fatal(got)
 	}
 }

@@ -52,3 +52,18 @@ test("DSM session stays inside same-origin CGI requests", async (t) => {
   );
   assert.equal(mock.mock.callCount(), 7);
 });
+
+test("HTTP desktop never requests MCP grants", async (t) => {
+  globalThis.window = { location: { protocol: "http:" } };
+  t.after(() => {
+    delete globalThis.window;
+  });
+  const mock = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("plaintext fetch");
+  });
+  assert.equal(
+    (await packageRequest("grants", { Action: "list" })).status,
+    421,
+  );
+  assert.equal(mock.mock.callCount(), 0);
+});

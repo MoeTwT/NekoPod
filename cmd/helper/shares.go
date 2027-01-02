@@ -71,7 +71,7 @@ func (p sharePolicy) volumes() (map[string]bool, error) {
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) > 4 {
-			volumes[fields[4]] = true
+			volumes[strings.ReplaceAll(fields[4], `\040`, " ")] = true
 		}
 	}
 	if scanner.Err() != nil {
